@@ -79,4 +79,38 @@ with tempfile.TemporaryDirectory(prefix='ecat-config-') as tmp:
                                 '-o', str(tmp_path / 'expression.o')], check=True)
         subprocess.run([cc, *(str(tmp_path / (name + '.o')) for name in ('expression', 'core', 'efw', 'reg')),
                         '-o', str(tmp_path / 'expression')], check=True)
+    # Optimization and linker dead-stripping must preserve ABI symbol checks.
+    import sys
+    compile_strip = ['-ffunction-sections', '-fdata-sections'] if sys.platform != 'darwin' else []
+    link_strip = ['-Wl,--gc-sections'] if sys.platform != 'darwin' else ['-Wl,-dead_strip']
+    strip_flags = [cc, '-std=c99', '-O2', '-I' + str(root / 'include'), '-I' + str(tmp_path)] + compile_strip
+    for name, source_path, extra in [
+            ('strip_caller_mismatch', caller, []),
+            ('strip_caller_match', caller, ['-DECAT_FOE_CONFIG_HEADER="ecat_foe_conf.h"']),
+            ('strip_core', root / 'src/ecat_foe_core.c', ['-DECAT_FOE_CONFIG_HEADER="ecat_foe_conf.h"']),
+            ('strip_efw', root / 'src/ecat_foe_efw.c', []),
+            ('strip_reg', root / 'src/ecat_target_registry.c', [])]:
+        subprocess.run(strip_flags + extra + ['-c', str(source_path), '-o', str(tmp_path / (name + '.o'))], check=True)
+    strip_mismatch = subprocess.run(
+        [cc, '-O2'] + link_strip +
+        [str(tmp_path / (name + '.o')) for name in ('strip_caller_mismatch', 'strip_core', 'strip_efw', 'strip_reg')] +
+        ['-o', str(tmp_path / 'strip_mismatch')],
+        capture_output=True, text=True)
+    assert strip_mismatch.returncode != 0, 'mismatched core configuration under dead-strip must fail to link'
+    assert 'ecat_foe_config_abi_' in strip_mismatch.stderr, strip_mismatch.stderr
+    subprocess.run(
+        [cc, '-O2'] + link_strip +
+        [str(tmp_path / (name + '.o')) for name in ('strip_caller_match', 'strip_core', 'strip_efw', 'strip_reg')] +
+        ['-o', str(tmp_path / 'strip_match')],
+        check=True)
+
+    # Verify both ABI headers support ARMCC 5 (__CC_ARM), IAR, and GCC/Clang without dropping checks.
+    for hdr_name in ('ecat_target_registry.h', 'ecat_foe_core.h'):
+        hdr_text = (root / 'include' / hdr_name).read_text(encoding='utf-8')
+        assert 'defined(__has_attribute)' in hdr_text, hdr_name
+        assert 'defined(__CC_ARM)' in hdr_text, hdr_name
+        assert '__attribute__((used))' in hdr_text, hdr_name
+        assert 'diag_suppress 177' in hdr_text, hdr_name
+        assert 'defined(__IAR_SYSTEMS_ICC__)' in hdr_text, hdr_name
+        assert 'ECAT_DISABLE_ABI_CHECK' in hdr_text, hdr_name
 print('PASS: custom core configuration controls public buffer size')

@@ -44,6 +44,10 @@ __attribute__((used)) static void (*const ecat_target_registry_abi_reference)(vo
 #else
 #error "Target registry ABI checking requires compiler support for used/retain attributes (define ECAT_DISABLE_ABI_CHECK to opt out)"
 #endif
+#elif defined(__CC_ARM)
+#pragma diag_suppress 177
+__attribute__((used)) static void (*const ecat_target_registry_abi_reference)(void) = ECAT_TARGET_REGISTRY_ABI_SYMBOL;
+#pragma diag_default 177
 #elif defined(__IAR_SYSTEMS_ICC__)
 __root static void (*const ecat_target_registry_abi_reference)(void) = ECAT_TARGET_REGISTRY_ABI_SYMBOL;
 #else

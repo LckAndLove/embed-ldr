@@ -95,9 +95,33 @@ Windows 可执行文件目前未签名，且不支持 `--overwrite`；请指定�
 cc -Iinclude -I/path/to/config '-DECAT_FOE_CONFIG_HEADER="ecat_foe_conf.h"' -c src/ecat_foe_core.c
 ```
 
-同样的选项必须用于应用和适配器的编译。`ECAT_FOE_HEADER_BUF_MAX` 和 `ECAT_FOE_MAX_WRITE_UNIT` 支持预处理整数常量表达式（例如 `(144U + 4U)`、`(1U << 8)`），各编译单元求值后的数值必须一致；括号、进制和算术写法不同不会造成假错配。若不一致，链接器会报告未定义的 `ecat_foe_config_abi_...` 符号；请重新使用一致配置编译所有对象。此检查要求编译器支持 `used` 和 `retain` 属性，使用核心公开头的目标也须链接核心对象。
+同样的选项必须用于应用和适配器的编译。`ECAT_FOE_HEADER_BUF_MAX` 和 `ECAT_FOE_MAX_WRITE_UNIT` 支持预处理整数常量表达式（例如 `(144U + 4U)`、`(1U << 8)`），各编译单元求值后的数值必须一致；括号、进制和算术写法不同不会造成假错配。若不一致，链接器会报告未定义的 `ecat_foe_config_abi_...` 符号；请重新使用一致配置编译所有对象。此检查在 GCC/Clang 下使用 `used`/`retain` 属性，在 Keil ARM Compiler 5（`__CC_ARM`）下使用 `__attribute__((used))`（配合 `armlink --remove` 保留 ABI 引用段），在 IAR 下使用 `__root`；使用核心公开头的目标也须链接核心对象。
 
 本版本统一以 `ecat_target_registry_t` 承载全部固件与数据目标，并同步升级了核心配置与注册表的 ABI 标识（`ecat_foe_config_abi_v3_...`、`ecat_target_registry_abi_v2_...`）。升级时必须重新编译使用公开头的所有对象和库；旧对象混用时会在链接阶段报未定义的 ABI 符号。
+
+### Keil MDK (ARMCC 5.05) 工程配置与可复现命令
+
+- **NAC Bootloader Keil 工程配置**：
+  - `C/C++` 选项卡：勾选 `C99 Mode`（`--c99`）；`Include Paths` 加入本仓库 `include/` 及工程配置头所在目录；若自定义核心缓冲区或注册表容量，在工程全局 `Define` 中为所有编译单元统一配置 `ECAT_FOE_CONFIG_HEADER="ecat_foe_conf.h"`、`ECAT_TARGET_REGISTRY_MAX_BLOCKS` 与 `ECAT_TARGET_REGISTRY_MAX_ACL_RULES`（避免仅在部分 `.c` 文件中局部覆盖）；建议开启 `One ELF Section per Function`（`--split_sections`）。
+  - `Linker` 选项卡：保持开启未使用段删除（默认 `--remove`），`__attribute__((used))` 会生成 `__tagsym$$used` 标记以确保两处 ABI 检查在段裁剪下依然生效。
+- **ARMCC 5.05 / `armlink` 命令行复现验证**（在 Keil 环境下执行）：
+  ```sh
+  # 1. 一致配置编译并开启未使用段删除链接（应成功）
+  armcc --c99 -O2 --split_sections -Iinclude -c src/ecat_target_registry.c -o build/reg.o
+  armcc --c99 -O2 --split_sections -Iinclude -c src/ecat_foe_core.c -o build/core.o
+  armcc --c99 -O2 --split_sections -Iinclude -c src/ecat_foe_efw.c -o build/efw.o
+  armcc --c99 -O2 --split_sections -Iinclude -c src/ldr_crc32.c -o build/crc.o
+  armcc --c99 -O2 --split_sections -Iinclude -c caller.c -o build/caller.o
+  armlink --remove build/caller.o build/core.o build/reg.o build/efw.o build/crc.o -o build/ok.axf
+
+  # 2. Target Registry 配置不一致（应因 ecat_target_registry_abi_v2_... 未定义而链接失败）
+  armcc --c99 -O2 --split_sections -Iinclude -DECAT_TARGET_REGISTRY_MAX_BLOCKS=1 -c caller.c -o build/caller_reg_mismatch.o
+  armlink --remove build/caller_reg_mismatch.o build/core.o build/reg.o build/efw.o build/crc.o -o build/reg_fail.axf
+
+  # 3. Core 配置不一致（应因 ecat_foe_config_abi_v3_... 未定义而链接失败）
+  armcc --c99 -O2 --split_sections -Iinclude -I/path/to/custom_cfg '-DECAT_FOE_CONFIG_HEADER="ecat_foe_conf.h"' -c caller.c -o build/caller_core_mismatch.o
+  armlink --remove build/caller_core_mismatch.o build/core.o build/reg.o build/efw.o build/crc.o -o build/core_fail.axf
+  ```
 
 ## 可选升级入口
 

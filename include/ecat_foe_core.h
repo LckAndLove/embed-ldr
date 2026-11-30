@@ -34,15 +34,25 @@ extern "C" {
 #include "ecat_foe_config_abi.h"
 void ECAT_FOE_ABI_SYMBOL(void);
 
+#ifndef ECAT_DISABLE_ABI_CHECK
 #if defined(__has_attribute)
 #if __has_attribute(used) && __has_attribute(retain)
 __attribute__((used, retain)) static void (*const ecat_foe_config_abi_reference)(void) = ECAT_FOE_ABI_SYMBOL;
+#elif __has_attribute(used)
+__attribute__((used)) static void (*const ecat_foe_config_abi_reference)(void) = ECAT_FOE_ABI_SYMBOL;
 #else
-#error "Configuration ABI checking requires compiler support for used and retain attributes"
+#error "Configuration ABI checking requires compiler support for used/retain attributes (define ECAT_DISABLE_ABI_CHECK to opt out)"
 #endif
+#elif defined(__CC_ARM)
+#pragma diag_suppress 177
+__attribute__((used)) static void (*const ecat_foe_config_abi_reference)(void) = ECAT_FOE_ABI_SYMBOL;
+#pragma diag_default 177
+#elif defined(__IAR_SYSTEMS_ICC__)
+__root static void (*const ecat_foe_config_abi_reference)(void) = ECAT_FOE_ABI_SYMBOL;
 #else
-#error "Configuration ABI checking requires compiler support for used and retain attributes"
+#error "Configuration ABI checking requires compiler support for used/retain attributes (define ECAT_DISABLE_ABI_CHECK to opt out)"
 #endif
+#endif /* ECAT_DISABLE_ABI_CHECK */
 
 /* -------------------------------------------------------------------------- */
 /*                               常量与宏定义                                 */
