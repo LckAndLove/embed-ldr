@@ -68,6 +68,25 @@ flowchart TD
 
 不要提交、分发或记录私钥。签名功能默认关闭；设备要强制验签，必须在本地启用 `ECAT_FOE_SIGNATURE_VERIFY_ENABLE` 并接入受保护公钥及密码学后端。验签失败会拒绝升级，不会降级到未验证模式。当前解析器仅接受统一格式；旧格式固件需要重新打包。旧设备可能忽略未知扩展，不能靠签名包强制旧设备验签。
 
+### ESI XML 转 SII EEPROM 镜像与 C 头文件 (`tools/esi2sii.py`)
+
+`tools/esi2sii.py` 可将标准 EtherCAT ESI XML 转换为固定容量的 SII EEPROM 二进制镜像（未用字节填充 `0xFF`）与可直接包含的 C 头文件（`static const uint8_t g_ecat_sii_image[<size>]`），支持内容幂等写入（`--if-newer`）以免触发无意义重编译，并支持 `--compare-bin` 按偏移核对实板/TwinCAT 读出的 SII BIN：
+
+```sh
+# 从 NAC ESI 生成 2048 字节 SII BIN 与 C 头文件（内容未变时保持时间戳不变）
+python3 tools/esi2sii.py NAC_CoE_ESI.xml \
+  --eeprom-size 2048 \
+  --bin-out build/nac_sii.bin \
+  --c-header-out include/nac_sii_image.h \
+  --if-newer
+
+# 与 TwinCAT 烧录后实板读出的 SII BIN 逐字节回归比对（忽略实板写入的 SerialNo 0x001C..0x001F）
+python3 tools/esi2sii.py NAC_CoE_ESI.xml --compare-bin board_sii.bin --ignore-serial
+```
+
+- **Keil MDK 接入**：在 `Options for Target -> User -> Before Build/Rebuild -> Run #1` 填入 `python tools/esi2sii.py path/to/NAC_CoE_ESI.xml --eeprom-size 2048 --bin-out build/nac_sii.bin --c-header-out Inc/nac_sii_image.h --if-newer`。
+- **CMake 接入**：使用 `add_custom_command(OUTPUT ... COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/esi2sii.py ... --if-newer DEPENDS NAC_CoE_ESI.xml)` 关联到固件目标。
+
 ### Windows
 
 项目提供 Windows x64 独立 CLI。可在 [GitHub Actions](https://github.com/LckAndLove/embed-ldr/actions/workflows/windows-cli.yml) 下载工作流产物；通过测试的 `v0.1.0-alpha.N` 等测试版标签会生成 [预发布 Release](https://github.com/LckAndLove/embed-ldr/releases)。目标电脑无需安装 Python。
