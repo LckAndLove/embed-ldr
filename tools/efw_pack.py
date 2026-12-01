@@ -628,13 +628,13 @@ def main():
     pack_p = subparsers.add_parser("pack", help="Pack a binary image into an .efw container")
     pack_p.add_argument("-c", "--config", default=None, help="Optional JSON config file (auto-loads ./ecat-efw.json if present)")
     pack_p.add_argument("-i", "--bin", default=None, help="Input raw firmware binary (.bin)")
-    pack_p.add_argument("-p", "--project-id", default=None, help="Project numeric ID (e.g. 0x10010001)")
+    pack_p.add_argument("-p", "--project-id", default=None, help="Project numeric ID (default: 0x00000001)")
     pack_p.add_argument("-n", "--project-name", default=None, help="Project name prefix (default: PROJECT)")
-    pack_p.add_argument("-d", "--hardware-id", default=None, help="Hardware board ID (e.g. 0x00000001)")
+    pack_p.add_argument("-d", "--hardware-id", default=None, help="Hardware board ID (default: 0x00000001)")
     pack_p.add_argument("--hw-ver-min", type=int, default=None, help="Minimum supported hardware version (default: 1)")
     pack_p.add_argument("--hw-ver-max", type=int, default=None, help="Maximum supported hardware version (default: 1)")
-    pack_p.add_argument("-t", "--target", default=None, help="Target (MCU, FPGA, SII, EEPROM, T0005..TFFFF, or 1..65535)")
-    pack_p.add_argument("-v", "--fw-version", default=None, help="Firmware version (e.g. 1.2.3.4 or 0x01020304)")
+    pack_p.add_argument("-t", "--target", default=None, help="Target: MCU, FPGA, SII, EEPROM, T0005..TFFFF, or 1..65535 (default: MCU)")
+    pack_p.add_argument("-v", "--fw-version", default=None, help="Firmware version, e.g. 1.2.3.4 or 0x01020304 (default: 1.0.0.0)")
     pack_p.add_argument("--min-allow-version", default=None, help="Anti-rollback minimum allowed version (default: 0)")
     pack_p.add_argument("--foe-packet-size", type=int, default=None, help="FoE packet size (e.g. 512) for zero-packet padding")
     pack_p.add_argument("--out", "-o", default=None, help="Output .efw file path (default: canonical filename)")
@@ -666,20 +666,13 @@ def main():
     if args.command == "pack":
         cfg = _load_pack_config(args.config)
         bin_path = args.bin if args.bin is not None else cfg.get("bin")
-        project_id_raw = args.project_id if args.project_id is not None else cfg.get("project_id")
-        hardware_id_raw = args.hardware_id if args.hardware_id is not None else cfg.get("hardware_id")
-        target_raw = args.target if args.target is not None else cfg.get("target")
-        fw_ver_raw = args.fw_version if args.fw_version is not None else cfg.get("fw_version")
+        if bin_path is None:
+            raise ValueError("Missing required argument: --bin (-i)")
 
-        missing = [name for name, val in (
-            ("--bin", bin_path),
-            ("--project-id", project_id_raw),
-            ("--hardware-id", hardware_id_raw),
-            ("--target", target_raw),
-            ("--fw-version", fw_ver_raw),
-        ) if val is None]
-        if missing:
-            raise ValueError(f"Missing required argument(s): {', '.join(missing)}")
+        project_id_raw = args.project_id if args.project_id is not None else cfg.get("project_id", "0x00000001")
+        hardware_id_raw = args.hardware_id if args.hardware_id is not None else cfg.get("hardware_id", "0x00000001")
+        target_raw = args.target if args.target is not None else cfg.get("target", "MCU")
+        fw_ver_raw = args.fw_version if args.fw_version is not None else cfg.get("fw_version", "1.0.0.0")
 
         project_name = args.project_name if args.project_name is not None else str(cfg.get("project_name", "PROJECT"))
         hw_ver_default = cfg.get("hw_ver", 1)

@@ -265,7 +265,7 @@ def run_merge_cli(args, safe_output_fn) -> int:
     hex_out = args.hex_out if args.hex_out is not None else cfg.get("hex_out")
     bin_out = args.bin_out if args.bin_out is not None else cfg.get("bin_out")
     if hex_out is None and bin_out is None:
-        raise ValueError("At least one of --hex-out or --bin-out is required")
+        hex_out = "merged.hex"
 
     flash_base = parse_int(args.flash_base) if args.flash_base is not None else (parse_int(cfg["flash_base"]) if cfg.get("flash_base") is not None else None)
     flash_size = parse_int(args.flash_size) if args.flash_size is not None else (parse_int(cfg["flash_size"]) if cfg.get("flash_size") is not None else None)

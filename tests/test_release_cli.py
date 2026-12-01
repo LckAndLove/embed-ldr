@@ -93,4 +93,8 @@ with tempfile.TemporaryDirectory(prefix="ecat-release-test-") as directory:
     run("merge", "--segment", "0x08000000=input.bin", "--word", "0x080E0000=0x4E414346",
         "--hex-out", "merged.hex", "--overwrite")
     assert (root / "merged.hex").read_text(encoding="ascii").endswith(":00000001FF\n")
+    run("pack", "-i", "input.bin")
+    assert (root / "PROJECT_MCU_V1.0.0.0.efw").is_file()
+    run("merge", "-s", "0x08000000=input.bin", "--overwrite")
+    assert (root / "merged.hex").is_file()
 print("Pack, inspect, merge, round trip, corruption and no-overwrite checks passed")

@@ -121,6 +121,13 @@ def main() -> None:
         assert res_cfg.returncode == 0
         assert fw_merge.parse_intel_hex(str(tmp_path / "cfg_factory.hex")) == parsed_hex
 
+        # 5. Zero-config default output (merged.hex) without JSON file or --hex-out
+        zero_dir = tmp_path / "zero"
+        zero_dir.mkdir()
+        res_zero = run_merge("-s", f"0x08000000={boot_bin}", cwd=zero_dir)
+        assert res_zero.returncode == 0 and "merged.hex" in res_zero.stdout
+        assert fw_merge.parse_intel_hex(str(zero_dir / "merged.hex")) == [(0x08000000, boot_data)]
+
     print("PASS: fw_merge merges BIN/HEX segments + valid-magic words, detects overlaps/OOB, and supports config")
 
 

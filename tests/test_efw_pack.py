@@ -560,7 +560,23 @@ def test_config_and_ascii_output():
             assert res2.returncode == 0, res2.stderr
         finally:
             os.chdir(orig_cwd)
-    print("  [PASS] --config / ecat-efw.json 精简参数、--overwrite 与纯 ASCII 单行输出")
+    with tempfile.TemporaryDirectory() as tmpdir_zero:
+        bin_zero = os.path.join(tmpdir_zero, 'app.bin')
+        with open(bin_zero, 'wb') as f:
+            f.write(b'\x12\x34\x56\x78' * 8)
+        orig_cwd = os.getcwd()
+        os.chdir(tmpdir_zero)
+        try:
+            res_zero = subprocess.run(
+                [sys.executable, PACK_TOOL, 'pack', '-i', 'app.bin'],
+                capture_output=True, text=True,
+            )
+            assert res_zero.returncode == 0, res_zero.stderr
+            assert '[ecat-efw] Packed: PROJECT_MCU_V1.0.0.0.efw' in res_zero.stdout
+            assert os.path.isfile(os.path.join(tmpdir_zero, 'PROJECT_MCU_V1.0.0.0.efw'))
+        finally:
+            os.chdir(orig_cwd)
+    print("  [PASS] --config / ecat-efw.json 精简参数、零配置默认值、--overwrite 与纯 ASCII 单行输出")
 
 
 if __name__ == '__main__':
