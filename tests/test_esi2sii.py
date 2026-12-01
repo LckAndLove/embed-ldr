@@ -184,16 +184,22 @@ def main() -> None:
         c_check.write_text(
             '#include <stdio.h>\n'
             '#include "nac_sii_image.h"\n'
-            'int main(void) {\n'
-            '    return fwrite(g_ecat_sii_image, 1, sizeof(g_ecat_sii_image), stdout) == 2048 ? 0 : 1;\n'
+            'int main(int argc, char **argv) {\n'
+            '    FILE *f;\n'
+            '    if (argc < 2) return 2;\n'
+            '    f = fopen(argv[1], "wb");\n'
+            '    if (!f) return 3;\n'
+            '    if (fwrite(g_ecat_sii_image, 1, sizeof(g_ecat_sii_image), f) != 2048) { fclose(f); return 1; }\n'
+            '    return fclose(f) == 0 ? 0 : 4;\n'
             '}\n',
             encoding="utf-8",
         )
         cc = os.environ.get("CC", "clang")
         if shutil.which(cc) is not None:
+            c_bin = tmp_path / "check_hdr_out.bin"
             subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-I" + str(tmp_path), str(c_check), "-o", str(tmp_path / "check_hdr")], check=True)
-            c_out = subprocess.run([str(tmp_path / "check_hdr")], capture_output=True, check=True)
-            assert c_out.stdout == sii, "C header array bytes do not match BIN output"
+            subprocess.run([str(tmp_path / "check_hdr"), str(c_bin)], check=True)
+            assert c_bin.read_bytes() == sii, "C header array bytes do not match BIN output"
         else:
             print(f"SKIP: C compiler '{cc}' not found in PATH; skipping C header compile check")
 
