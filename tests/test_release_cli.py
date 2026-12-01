@@ -57,7 +57,9 @@ with tempfile.TemporaryDirectory(prefix="ecat-release-test-") as directory:
         "--public-key-out", "public.bin", "-o", "signed.efw")
     assert len((root / "public.bin").read_bytes()) == 32
     verified = run("info", "signed.efw", "--public-key", "public.bin")
-    assert "Ed25519ph 已验证".encode("utf-8") in verified.stdout
+    assert b"Ed25519ph verified" in verified.stdout
+    run(*pack_args, "--overwrite")
+    assert (root / "output.efw").read_bytes() == before
     signed = bytearray((root / "signed.efw").read_bytes())
     signed[80] ^= 1  # Corrupt the signature, but keep the header CRC valid.
     struct.pack_into("<I", signed, 144, binascii.crc32(signed[:144]) & 0xffffffff)
@@ -88,4 +90,7 @@ with tempfile.TemporaryDirectory(prefix="ecat-release-test-") as directory:
         os.link(root / "input.bin", root / "hardlink.bin")
         run(*base, "-o", "hardlink.bin", "--overwrite", ok=False)
         assert (root / "input.bin").read_bytes() == payload
-print("Pack, inspect, round trip, corruption and no-overwrite checks passed")
+    run("merge", "--segment", "0x08000000=input.bin", "--word", "0x080E0000=0x4E414346",
+        "--hex-out", "merged.hex", "--overwrite")
+    assert (root / "merged.hex").read_text(encoding="ascii").endswith(":00000001FF\n")
+print("Pack, inspect, merge, round trip, corruption and no-overwrite checks passed")

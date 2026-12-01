@@ -749,7 +749,7 @@ def test_atomic_symlink_defense(repo_dir: str):
         ]
         res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         assert res.returncode != 0, "错误: efw_pack.py 在 --overwrite 模式下未能拒绝符号链接！"
-        assert "符号链接" in res.stderr or "符号链接" in res.stdout, "未输出符号链接拦截信息"
+        assert "symlink" in res.stderr.lower() or "symlink" in res.stdout.lower(), "未输出符号链接拦截信息"
 
         # 核心断言: 外部敏感文件内容完全不受影响
         with open(target_file, "rb") as f:

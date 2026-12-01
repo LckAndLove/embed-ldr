@@ -84,7 +84,7 @@ def test_overwrite_symlink_rejection():
                         [sys.executable, PACK_TOOL, 'unpack', package,
                          '--extract-bin', link, '--overwrite']):
             result = subprocess.run(command, capture_output=True, text=True)
-            assert result.returncode != 0 and '符号链接' in result.stderr
+            assert result.returncode != 0 and 'symlink' in result.stderr.lower()
             assert os.path.islink(link)
             with open(target, 'rb') as f:
                 assert f.read() == b'preserve target'
@@ -141,8 +141,8 @@ def test_positive_cross_check():
         assert 'V1.2.3.4' in res_info.stdout
         assert '0x10010001' in res_info.stdout
         assert 'Header CRC32' in res_info.stdout and 'Payload CRC32' in res_info.stdout
-        assert '包内打包日期:     未提供' in res_info.stdout
-        assert '文件路径:' not in res_info.stdout, "info 应保持简洁，不应混入 inspect 详细报告"
+        assert 'Package Date:      not provided' in res_info.stdout
+        assert 'File Path:' not in res_info.stdout, "info 应保持简洁，不应混入 inspect 详细报告"
 
         # Historical headers are rejected: only the current format is supported.
         legacy = bytearray(64 + len(payload))
@@ -217,7 +217,7 @@ def test_empty_payload_rejected_without_output():
         ]
         res = subprocess.run(cmd, capture_output=True, text=True)
         assert res.returncode != 0, "空载荷不应生成可分发的固件包"
-        assert '有效负载不能为空' in res.stderr, res.stderr
+        assert 'payload cannot be empty' in res.stderr.lower(), res.stderr
         assert not os.path.exists(out_path), "拒绝空固件时不应创建输出包"
 
         # Also reject a hand-crafted, CRC-correct empty container at inspect time;
@@ -239,7 +239,7 @@ def test_empty_payload_rejected_without_output():
             [sys.executable, PACK_TOOL, 'inspect', empty_efw,
              '--extract-bin', extracted], capture_output=True, text=True)
         assert inspected.returncode != 0, "inspect 不应接受手工构造的空固件"
-        assert '有效负载不能为空' in inspected.stderr, inspected.stderr
+        assert 'payload cannot be empty' in inspected.stderr.lower(), inspected.stderr
         assert not os.path.exists(extracted), "拒绝空固件时不得创建提取文件"
     print("  [PASS] 空固件打包被拒绝且未创建输出文件")
 
@@ -298,7 +298,7 @@ def test_foe_packet_size_padding():
                    '--foe-packet-size', str(size), '--out', output]
             result = subprocess.run(cmd, capture_output=True, text=True)
             assert result.returncode != 0 and not os.path.exists(output)
-            assert '无法通过允许的填充' in result.stderr
+            assert 'padding' in result.stderr.lower()
     print("  [PASS] --foe-packet-size 512 规避填充 (MCU 补 1B / SII 偶数补 2B)")
 
 
@@ -348,11 +348,11 @@ def test_signed_package_round_trip():
 
         info = subprocess.run([sys.executable, PACK_TOOL, 'info', signed_path],
                               capture_output=True, text=True)
-        assert info.returncode == 0 and '存在，未验证' in info.stdout
+        assert info.returncode == 0 and 'Present (unverified)' in info.stdout
         verified = subprocess.run([sys.executable, PACK_TOOL, 'info', signed_path,
                                    '--public-key', pub_path], capture_output=True, text=True)
         assert verified.returncode == 0, verified.stderr
-        assert 'Ed25519ph 已验证' in verified.stdout
+        assert 'Ed25519ph verified' in verified.stdout
         original_public_key = open(pub_path, 'rb').read()
         if hasattr(os, 'O_NOFOLLOW'):
             for output_path in (pub_path, os.path.join(tmpdir, 'public-hardlink')):
@@ -500,7 +500,7 @@ def test_extended_targets_t0005_to_tffff():
                 '--project-id', '1', '--project-name', 'LONG_PROJECT_NAME',
                 '--hardware-id', '1', '--target', 'T002A', '--fw-version', '1.2.3.4'
             ], capture_output=True, text=True)
-            assert too_long_proj.returncode != 0 and '31 字节' in too_long_proj.stderr
+            assert too_long_proj.returncode != 0 and '31 bytes' in too_long_proj.stderr
 
             # 5. 严禁非法或歧义目标编码: 0, 65536, T0000..T0004, 小写 T002a/t002A, 非 4 位 T2A, 旧别名 APP
             for bad_target in ('0', '0x0', '65536', '0x10000', 'T0000', 'T0001', 'T0004',
@@ -526,6 +526,43 @@ def test_extended_targets_t0005_to_tffff():
     print("  [PASS] T0005..TFFFF 扩展目标双射编码、31B 预算与歧义拦截")
 
 
+def test_config_and_ascii_output():
+    """验证 --config / ecat-efw.json 自动读取、--overwrite 及纯 ASCII 单行输出。"""
+    import json
+    with tempfile.TemporaryDirectory() as tmpdir:
+        bin_path = os.path.join(tmpdir, 'app.bin')
+        with open(bin_path, 'wb') as f:
+            f.write(b'\xAA\xBB\xCC\xDD' * 16)
+        cfg_path = os.path.join(tmpdir, 'ecat-efw.json')
+        with open(cfg_path, 'w', encoding='utf-8') as f:
+            json.dump({
+                'project_id': '0x10010001',
+                'project_name': 'NAC',
+                'hardware_id': '0x00000001',
+                'hw_ver': 2,
+                'target': 'MCU',
+                'overwrite': True,
+            }, f)
+        orig_cwd = os.getcwd()
+        os.chdir(tmpdir)
+        try:
+            res = subprocess.run(
+                [sys.executable, PACK_TOOL, 'pack', '-i', 'app.bin', '-v', '1.0.0.0'],
+                capture_output=True, text=True,
+            )
+            assert res.returncode == 0, res.stderr
+            assert res.stdout.isascii() and '[ecat-efw] Packed: NAC_MCU_V1.0.0.0.efw' in res.stdout
+            # Repeat pack with overwrite=True in config must succeed
+            res2 = subprocess.run(
+                [sys.executable, PACK_TOOL, 'pack', '--config', cfg_path, '-i', 'app.bin', '-v', '1.0.0.0'],
+                capture_output=True, text=True,
+            )
+            assert res2.returncode == 0, res2.stderr
+        finally:
+            os.chdir(orig_cwd)
+    print("  [PASS] --config / ecat-efw.json 精简参数、--overwrite 与纯 ASCII 单行输出")
+
+
 if __name__ == '__main__':
     print("--- 运行 Python efw_pack 工具测试 ---")
     test_overwrite_write_failure_preserves_output()
@@ -540,4 +577,5 @@ if __name__ == '__main__':
     test_foe_packet_size_padding()
     test_signed_package_round_trip()
     test_extended_targets_t0005_to_tffff()
+    test_config_and_ascii_output()
     print("--- Python efw_pack 工具测试全部通过 ---")

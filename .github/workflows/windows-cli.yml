@@ -73,6 +73,7 @@ jobs:
       - name: Test Python tools
         run: |
           python tests/test_efw_pack.py
+          python tests/test_fw_merge.py
           python tests/test_esi2sii.py
       - name: Generate CLI build metadata
         shell: pwsh
@@ -89,7 +90,7 @@ jobs:
           [IO.File]::WriteAllText($metadataPath, $metadata, [Text.UTF8Encoding]::new($false))
       - name: Build Windows console executables
         run: |
-          python -m PyInstaller --onefile --console --clean --collect-all nacl --hidden-import nacl.bindings --hidden-import _cffi_backend --paths "$env:RUNNER_TEMP" --name ecat-efw tools/efw_pack.py
+          python -m PyInstaller --onefile --console --clean --collect-all nacl --hidden-import nacl.bindings --hidden-import _cffi_backend --paths "$env:RUNNER_TEMP" --paths tools --name ecat-efw tools/efw_pack.py
           python -m PyInstaller --onefile --console --clean --paths "$env:RUNNER_TEMP" --name esi2sii tools/esi2sii.py
       - name: Test packaged executables
         run: |

@@ -153,6 +153,7 @@ test: test-examples test-ssc-async test-target-async test-core-async test-upgrad
 	$(CC) $(CFLAGS) -o "$$TMP_BUILD_DIR/test_runner_ssc_mock" $(SRC_SSC_ADAPTER) $(TEST_SSC_SRC) && \
 	VECTORS_DIR="$$TMP_BUILD_DIR/vectors" "$$TMP_BUILD_DIR/test_runner_efw" && \
 	$(PYTHON) tests/test_efw_pack.py && \
+	$(PYTHON) tests/test_fw_merge.py && \
 	CC="$(CC)" $(PYTHON) tests/test_esi2sii.py && \
 	$(PYTHON) tests/test_check_soes_hash.py && \
 	$(PYTHON) tests/test_external_deps_guard.py && \
