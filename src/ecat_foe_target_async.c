@@ -66,8 +66,18 @@ ecat_foe_target_async_result_t ecat_foe_target_async_start(
     uint8_t *read_destination,
     uint32_t *erased_end_destination)
 {
-    if (runner == NULL || runner->ops == NULL || runner->pending || runner->failed ||
-        kind < ECAT_FOE_TARGET_OP_INIT || kind > ECAT_FOE_TARGET_OP_FINALIZE) {
+    if (runner == NULL || runner->ops == NULL || runner->pending || runner->failed) {
+        return ECAT_FOE_TARGET_ASYNC_FAILED;
+    }
+    switch (kind) {
+    case ECAT_FOE_TARGET_OP_INIT:
+    case ECAT_FOE_TARGET_OP_INVALIDATE:
+    case ECAT_FOE_TARGET_OP_ERASE_TO:
+    case ECAT_FOE_TARGET_OP_WRITE:
+    case ECAT_FOE_TARGET_OP_READ:
+    case ECAT_FOE_TARGET_OP_FINALIZE:
+        break;
+    default:
         return ECAT_FOE_TARGET_ASYNC_FAILED;
     }
     if (kind == ECAT_FOE_TARGET_OP_WRITE &&

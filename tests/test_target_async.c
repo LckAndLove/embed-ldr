@@ -124,6 +124,10 @@ int main(void)
     CHECK(mock.kind == ECAT_FOE_TARGET_OP_FINALIZE && mock.observed_target == 1U &&
           mock.observed_version == 0x01020304U && mock.observed_floor == 0x01000000U &&
           mock.observed_anti_rollback);
+    CHECK(ecat_foe_target_async_start(&runner, (ecat_foe_target_op_kind_t)-1,
+          0U, 0U, NULL, 0U, NULL, NULL) == ECAT_FOE_TARGET_ASYNC_FAILED);
+    CHECK(ecat_foe_target_async_start(&runner, (ecat_foe_target_op_kind_t)(ECAT_FOE_TARGET_OP_FINALIZE + 1),
+          0U, 0U, NULL, 0U, NULL, NULL) == ECAT_FOE_TARGET_ASYNC_FAILED);
 
     puts("PASS: async target op runner stages WRITE, polls READ/ERASE and cancels once");
     return 0;
