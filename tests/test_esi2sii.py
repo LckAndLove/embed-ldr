@@ -3,6 +3,7 @@
 
 import os
 import pathlib
+import shutil
 import struct
 import subprocess
 import sys
@@ -11,6 +12,7 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 TOOL = ROOT / "tools" / "esi2sii.py"
+EXE = pathlib.Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None
 
 SAMPLE_ESI_XML = """<?xml version="1.0" encoding="utf-8"?>
 <EtherCATInfo>
@@ -105,8 +107,9 @@ MULTI_DEVICE_ESI_XML = SAMPLE_ESI_XML.replace(
 
 
 def run_cli(*args: str, check: bool = True) -> subprocess.CompletedProcess:
+    cmd = [str(EXE)] if EXE is not None else [sys.executable, str(TOOL)]
     return subprocess.run(
-        [sys.executable, str(TOOL), *args],
+        [*cmd, *args],
         capture_output=True,
         text=True,
         check=check,
@@ -138,6 +141,12 @@ def main() -> None:
 
         bin_out = tmp_path / "nac_sii.bin"
         hdr_out = tmp_path / "nac_sii_image.h"
+
+        # 0. Check --version and --help
+        ver = run_cli("--version")
+        assert ver.stdout.strip().startswith("esi2sii ") and "(built " in ver.stdout
+        hlp = run_cli("--help")
+        assert "--bin-out" in hlp.stdout and "--c-header-out" in hlp.stdout
 
         # 1. Generate 2048-byte BIN and C header
         run_cli(str(esi_file), "--bin-out", str(bin_out), "--c-header-out", str(hdr_out), "--if-newer")
@@ -181,9 +190,12 @@ def main() -> None:
             encoding="utf-8",
         )
         cc = os.environ.get("CC", "clang")
-        subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-I" + str(tmp_path), str(c_check), "-o", str(tmp_path / "check_hdr")], check=True)
-        c_out = subprocess.run([str(tmp_path / "check_hdr")], capture_output=True, check=True)
-        assert c_out.stdout == sii, "C header array bytes do not match BIN output"
+        if shutil.which(cc) is not None:
+            subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-I" + str(tmp_path), str(c_check), "-o", str(tmp_path / "check_hdr")], check=True)
+            c_out = subprocess.run([str(tmp_path / "check_hdr")], capture_output=True, check=True)
+            assert c_out.stdout == sii, "C header array bytes do not match BIN output"
+        else:
+            print(f"SKIP: C compiler '{cc}' not found in PATH; skipping C header compile check")
 
         # 3. Verify idempotent write preserves mtime
         mtime_bin_before = bin_out.stat().st_mtime_ns

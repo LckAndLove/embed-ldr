@@ -70,8 +70,10 @@ jobs:
           python-version: '3.12'
       - name: Install CLI build and signing dependencies
         run: python -m pip install pynacl==1.6.2 pyinstaller==6.16.0
-      - name: Test Python tool
-        run: python tests/test_efw_pack.py
+      - name: Test Python tools
+        run: |
+          python tests/test_efw_pack.py
+          python tests/test_esi2sii.py
       - name: Generate CLI build metadata
         shell: pwsh
         run: |
@@ -85,22 +87,26 @@ jobs:
           $metadataPath = Join-Path $env:RUNNER_TEMP 'ecat_build_info.py'
           $metadata = "VERSION = '$version'`nBUILD_DATE = '$buildDate'`n"
           [IO.File]::WriteAllText($metadataPath, $metadata, [Text.UTF8Encoding]::new($false))
-      - name: Build Windows console executable
-        run: python -m PyInstaller --onefile --console --clean --collect-all nacl --hidden-import nacl.bindings --hidden-import _cffi_backend --paths "$env:RUNNER_TEMP" --name ecat-efw tools/efw_pack.py
-      - name: Test packaged executable
-        run: python tests/test_release_cli.py dist/ecat-efw.exe
+      - name: Build Windows console executables
+        run: |
+          python -m PyInstaller --onefile --console --clean --collect-all nacl --hidden-import nacl.bindings --hidden-import _cffi_backend --paths "$env:RUNNER_TEMP" --name ecat-efw tools/efw_pack.py
+          python -m PyInstaller --onefile --console --clean --paths "$env:RUNNER_TEMP" --name esi2sii tools/esi2sii.py
+      - name: Test packaged executables
+        run: |
+          python tests/test_release_cli.py dist/ecat-efw.exe
+          python tests/test_esi2sii.py dist/esi2sii.exe
       - name: Package and checksum
         shell: pwsh
         run: |
-          Compress-Archive -Path dist/ecat-efw.exe, LICENSE -DestinationPath dist/ecat-efw-windows-x64.zip
-          $hash = (Get-FileHash dist/ecat-efw-windows-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          [IO.File]::WriteAllText("$pwd/dist/ecat-efw-windows-x64.zip.sha256", "$hash  ecat-efw-windows-x64.zip`n", [Text.Encoding]::ASCII)
+          Compress-Archive -Path dist/ecat-efw.exe, dist/esi2sii.exe, LICENSE -DestinationPath dist/embed-ldr-cli-windows-x64.zip
+          $hash = (Get-FileHash dist/embed-ldr-cli-windows-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText("$pwd/dist/embed-ldr-cli-windows-x64.zip.sha256", "$hash  embed-ldr-cli-windows-x64.zip`n", [Text.Encoding]::ASCII)
       - uses: actions/upload-artifact@v4
         with:
-          name: ecat-efw-windows-x64
+          name: embed-ldr-cli-windows-x64
           path: |
-            dist/ecat-efw-windows-x64.zip
-            dist/ecat-efw-windows-x64.zip.sha256
+            dist/embed-ldr-cli-windows-x64.zip
+            dist/embed-ldr-cli-windows-x64.zip.sha256
           if-no-files-found: error
   release:
     if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
@@ -114,7 +120,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
-          name: ecat-efw-windows-x64
+          name: embed-ldr-cli-windows-x64
           path: release
       - name: Prepare release notes
         shell: bash
@@ -131,7 +137,7 @@ jobs:
             echo
             echo '## 使用与验证'
             echo
-            echo '- 下载 Windows x64 ZIP，解压后在 PowerShell 运行 `./ecat-efw.exe --help`。'
+            echo '- 下载 Windows x64 ZIP，解压后包含 `ecat-efw.exe` 与 `esi2sii.exe`；在 PowerShell 运行 `./ecat-efw.exe --help` 与 `./esi2sii.exe --help`。'
             echo '- 附带 SHA-256 校验文件；Windows CLI 构建及自动测试通过。'
             echo '- 这是测试版，程序未签名；真实 MCU 板卡与主站升级尚未验证。'
           } > release-notes.md

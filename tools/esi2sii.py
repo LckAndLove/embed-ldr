@@ -24,6 +24,12 @@ import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+try:
+    from ecat_build_info import BUILD_DATE, VERSION
+except ImportError:
+    VERSION = "development"
+    BUILD_DATE = "unavailable"
+
 SII_HEADER_BYTES = 0x0080
 SII_VERSION = 1
 SII_UNUSED_FILL = 0xFF
@@ -596,6 +602,7 @@ def compare_sii_bins(generated: bytes, reference: bytes, ignore_serial: bool = F
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Convert EtherCAT ESI XML to SII EEPROM binary and C header.")
+    parser.add_argument("--version", action="version", version=f"esi2sii {VERSION} (built {BUILD_DATE})")
     parser.add_argument("esi", type=Path, help="Input EtherCAT ESI XML file path")
     parser.add_argument("--device", default=None, help="Device Name, Type, or 0-based index for multi-device ESI")
     parser.add_argument("--eeprom-size", type=int, default=None, help="Override EEPROM size in bytes (e.g. 2048)")
