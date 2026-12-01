@@ -182,6 +182,7 @@ def main() -> None:
         assert "static const uint8_t g_ecat_sii_image[2048]" in hdr_text
         c_check = tmp_path / "check_hdr.c"
         c_check.write_text(
+            '#define _CRT_SECURE_NO_WARNINGS\n'
             '#include <stdio.h>\n'
             '#include "nac_sii_image.h"\n'
             'int main(int argc, char **argv) {\n'
