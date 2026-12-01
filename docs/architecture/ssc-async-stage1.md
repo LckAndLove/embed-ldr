@@ -3,7 +3,7 @@
 > Historical stage 1 design note. The repository now also contains an async
 > firmware-upgrade core and target runner, exercised by host integration tests.
 > Real SSC, target Flash and master integration remain to be verified; see
-> [open issues](../open-issues.md) and the [porting workflow](../../.agents/skills/ecat-porting-guide/references/workflow.md).
+> [open issues](../open-issues.md) and the [porting workflow](../../.agents/skills/embed-ldr-ecat-porting/references/workflow.md).
 
 This stage adds a single-flight packet gate and an SSC callback wrapper. The
 wrapper accepts `bDataFollowing` explicitly and exposes a main-loop poll call.

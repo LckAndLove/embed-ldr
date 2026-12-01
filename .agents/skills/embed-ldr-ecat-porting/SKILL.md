@@ -1,6 +1,6 @@
 ---
-name: ecat-porting-guide
-description: 嵌入式 EtherCAT 从站 FoE 固件升级库的移植检查清单。涵盖本地分区与目标存储驱动、Cortex-M 启动交接注意事项、SOES/SSC 接入边界、主站实测验证及需按具体芯片和协议栈核实的限制。
+name: embed-ldr-ecat-porting
+description: embed-ldr 嵌入式 EtherCAT 从站 FoE 固件升级库的移植检查清单。涵盖本地分区与目标存储驱动、Cortex-M 启动交接注意事项、SOES/SSC 接入边界、Keil ARMCC 5.05 / TwinCAT 联调及需按具体芯片和协议栈核实的限制。
 ---
 
 # ECAT 固件升级库移植流程
@@ -38,7 +38,7 @@ description: 嵌入式 EtherCAT 从站 FoE 固件升级库的移植检查清单�
 移植时应先确认以下核心行为及其适用边界：
 
 1. **无动态内存的核心实现**：FoE 升级状态机与容器解析核心使用纯 C99 且不调用动态内存分配。移植层和协议栈仍需自行管理各自的资源；实际 RAM/Flash 占用需在目标工具链上测量；
-2. **单一权威目标注册表与静态 ABI 防护**：固件（`ECAT_TARGET_TYPE_FIRMWARE`）与普通数据（`ECAT_TARGET_TYPE_DATA`）目标统一在单个 `ecat_target_registry_t` 中注册，支持 `1..65535` 任意非零稀疏目标 ID（`1..4` 规范名为 `MCU`/`FPGA`/`SII`/`EEPROM`，`5..65535` 唯一规范名为大写四位十六进制 `T0005`～`TFFFF`），总槽位数受 `ECAT_TARGET_REGISTRY_MAX_BLOCKS` 静态限制。公开头内建编译期 ABI 链接符号（`ecat_target_registry_abi_v2_...`、`ecat_foe_config_abi_v3_...`），若覆盖容量或配置宏，所有编译单元须使用完全一致的宏定义，否则链接期将有意报错阻断混链；
+2. **单一权威目标注册表与静态 ABI 防护**：固件（`ECAT_TARGET_TYPE_FIRMWARE`）与普通数据（`ECAT_TARGET_TYPE_DATA`）目标统一在单个 `ecat_target_registry_t` 中注册，支持 `1..65535` 任意非零稀疏目标 ID（`1..4` 规范名为 `MCU`/`FPGA`/`SII`/`EEPROM`，`5..65535` 唯一规范名为大写四位十六进制 `T0005`～`TFFFF`），总槽位数受 `ECAT_TARGET_REGISTRY_MAX_BLOCKS` 静态限制。公开头内建编译期 ABI 链接符号（`ecat_target_registry_abi_v2_...`、`ecat_foe_config_abi_v3_...`），若覆盖容量或配置宏，所有编译单元须使用完全一致的宏定义，否则链接期将有意报错阻断混链。在 GCC/Clang 下该检查使用 `__attribute__((used, retain))`（或 `used`），在 Keil ARM Compiler 5（`__CC_ARM`）下使用 `__attribute__((used))`（生成 `__tagsym$$used` 标记供 `armlink --remove` 保留段），在 IAR 下使用 `__root`；接入时应在开启 `armlink --remove`（或 `-Wl,--gc-sections`）后，分别实测“配置一致链接通过”和“故意错配 Target Registry 容量 / FoE Core 缓冲大小均因 ABI 符号未定义而链接失败”。
 3. **写入范围由本地分区配置决定**：升级核心不使用 FoE 请求或固件头提供的物理写地址。目标驱动仍必须校验本地分区范围、偏移加法溢出及介质约束；正确配置和边界检查是防止越界写入的必要条件，不等于固件真实性验证；
 4. **先失效、校验后提交**：在擦除目标镜像前将其有效状态置为无效；仅在接收完成且流 CRC 与介质回读 CRC 一致、启用验签时签名也验证通过后提交。实际掉电安全性取决于目标驱动和元数据写入设计。
 
@@ -77,11 +77,14 @@ description: 嵌入式 EtherCAT 从站 FoE 固件升级库的移植检查清单�
    - 系统冷启动或硬件复位后的初始状态；
    - 若产品通过复位进入 Bootloader，可使用目标 MCU 确认过的备份域/Retention RAM 标志或其他平台机制传递请求；标志应带版本/完整性校验，并在安全的时机清除；
    - 升级后的复位或 ESM 迁移顺序必须结合协议栈与 ESC 的实际行为定义并验证，不假定 Bootloader 总能直接捕获 `BOOT -> INIT`；
-2. **BOOT 态（Bootstrap 引导态）—— 按产品架构分配**：
+2. **BOOT 态（Bootstrap 引导态）—— 停留、退出与封禁**：
    - 若设备把 FoE 下载限制在 BOOT/Bootstrap 态，Bootloader 必须按所用协议栈和 ESC 的状态机契约提供相应邮箱服务；其他状态下是否启用 FoE 由产品和协议栈配置决定；
+   - **BOOT 状态停留与退出**：FoE 末包完成校验、写入和应答后，从站应继续停留在 `BOOT` 状态，等待主站主动请求 `BOOT → INIT` 后再复位/启动有效 APP，避免从站定时自行退出，以兼容多文件连续下载及 SOEM 等主站流程；
+   - **封禁误切 PRE-OP / OP**：对于由 APP SSC 工程裁剪出来的 Bootloader，应在 `INIT_2_PREOP`（及对应状态入口）明确返回 `ALSTATUSCODE_INVALIDALCONTROL (0x0011)`，防止 APP 损坏或留守 Bootloader 期间主站误将 Bootloader 切入 `PRE-OP` 或 `OP`；
    - 若产品将 BOOT 态交给独立 Bootloader，通常只启用升级所需的邮箱服务；是否挂载其他对象由产品架构决定；
-3. **PRE-OP / SAFE-OP / OP 态 —— 按产品定义**：
+3. **PRE-OP / SAFE-OP / OP 态 —— 按产品定义与交接入口检查**：
    - 过程数据（PDO）通信、SyncManager 同步、应用层 CoE 字典以及电机控制逻辑通常由 APP 实现；若产品有不同划分，必须在协议栈接入设计中明确；
+   - **检查 App 的 `INIT_2_BOOT` 交接入口**：当 APP 将 `BOOTSTRAPMODE_SUPPORTED` 和 `FOE_SUPPORTED` 关闭、仅保留软复位交接入口时，Beckhoff SSC 重新生成代码可能会将该分支覆盖为 `ALSTATUSCODE_BOOTNOTSUPP`。必须在构建或打包发布前校验实际参与构建的 `INIT_2_BOOT` 交接分支；若入口丢失，应立即报错并阻止发布升级包；
    - Bootloader 是否支持其他 ESM 状态由产品架构决定；不能把本示意图当作协议栈自动交接的保证。
 
 ### 2.2 FOC / 电机控制从站安全下电联动规范
@@ -120,10 +123,11 @@ description: 嵌入式 EtherCAT 从站 FoE 固件升级库的移植检查清单�
    - 在跳转前按具体 MCU 要求配置向量表基址；需要时还应再次校验镜像或签名；升级请求标志的清除时机按 3.1 节和产品启动设计处理；
    - **不得**在普通 C 函数中调用 `__set_MSP(app_msp)` 后再执行 `app_entry()`。切换 MSP 后，编译器生成的函数调用、栈帧和返回路径可能使用新栈或尝试返回 Bootloader；应由目标专用、不可返回的汇编启动桩原子完成 MSP 设置和分支（例如在寄存器中准备 MSP/Reset_Handler 后执行 `MSR MSP, ...` 与 `BX ...`），并按具体内核设置 CONTROL、栈限制寄存器等状态。
 
-### 3.3 APP 侧的工程配合要求
-1. **链接脚本对齐**：APP 工程的链接脚本（Linker Script，如 `.ld` 或 `.sct`）中，FLASH 的起始地址必须与 Bootloader 定义的 `APP_FLASH_BASE_ADDR` 保持一致，预留出 Bootloader 所占的物理扇区；
-2. **向量表重定位**：若目标使用可重定位向量表，应在启动代码启用中断前设置向量表地址；在 `main()` 设置可能太晚；
-3. **ESC 复位策略**：APP 对 ESC 复位脚的处理应与板级电路、ESC 初始化和预期链路恢复行为一致。
+### 3.3 Bootloader 工程物理独立性及 APP 配合要求
+1. **Bootloader 工程物理独立性**：Bootloader 必须自行维护完整的 `Core/`（GPIO、FSMC、RCC 等）、启动汇编及 ESC Port 层。检查工程源文件和 Include Paths，**严禁**跨目录引用 APP 工程的 `Core/`，确保 APP 经 CubeMX 增删外设或重新生成代码后，Bootloader 仍可完全独立构建；
+2. **链接脚本对齐**：APP 工程的链接脚本（Linker Script，如 `.ld` 或 `.sct`）中，FLASH 的起始地址必须与 Bootloader 定义的 `APP_FLASH_BASE_ADDR` 保持一致，预留出 Bootloader 所占的物理扇区；
+3. **向量表重定位**：若目标使用可重定位向量表，应在启动代码启用中断前设置向量表地址；在 `main()` 设置可能太晚；
+4. **ESC 复位策略**：APP 对 ESC 复位脚的处理应与板级电路、ESC 初始化和预期链路恢复行为一致。
 
 ### 3.4 硬件看门狗 (IWDG) 跨阶段生命周期协同
 1. **硬件差异**：许多 MCU 的独立看门狗在启动后不能停止或只能通过特定复位停止；按目标芯片参考手册确认，不能泛化到所有 Cortex-M 器件；
@@ -231,12 +235,13 @@ description: 嵌入式 EtherCAT 从站 FoE 固件升级库的移植检查清单�
 
 ---
 
-### 避坑 2：目标 MCU 的 Flash 擦写执行影响
-- **风险**：Flash 擦写期间 CPU、取指、总线仲裁和中断可用性由具体 MCU、bank/dual-bank 配置、执行区域及缓存配置决定；不能仅凭 MCU 系列名称判断一定发生总线冻结；
+### 避坑 2：目标 MCU 的 Flash 擦写执行影响与同步擦除耗时
+- **风险**：Flash 擦写期间 CPU、取指、总线仲裁和中断可用性由具体 MCU、bank/dual-bank 配置、执行区域及缓存配置决定；不能仅凭 MCU 系列名称判断一定发生总线冻结。此外，以 STM32F4 APP 起始的 64 KiB 扇区为例，当固件镜像跨入下一个 128 KiB 扇区时，**同步擦除可能占用较长的 FoE 邮箱应答时间**，容易逼近甚至触发主站邮箱超时；
 - **对策**：
   1. 避免在单次回调中执行整片擦除，按需调用 `erase_to` 分步擦除小扇区；
-  2. 查阅目标芯片手册并测量擦写期间的通信/中断行为；只有芯片支持且工程验证需要时，才将相关代码、数据或中断向量放入可执行 SRAM 区；
-  3. 在主站支持的范围内配置超时，并以实测最大擦除/写入耗时留出余量。
+  2. 测量最大扇区（如 128 KiB）在同步路径下的最坏擦除耗时，核对主站 FoE 邮箱超时阈值，或直接采用 `embed-ldr` 异步路径（通过 `BUSY` 握手避免长时间阻塞邮箱）；
+  3. 查阅目标芯片手册并测量擦写期间的通信/中断行为；只有芯片支持且工程验证需要时，才将相关代码、数据或中断向量放入可执行 SRAM 区；
+  4. 在主站支持的范围内配置超时，并以实测最大擦除/写入耗时留出余量。
 
 ---
 
@@ -278,7 +283,10 @@ description: 嵌入式 EtherCAT 从站 FoE 固件升级库的移植检查清单�
 3. **打开 FoE 下载对话框**：
    - 在 Online 界面点击 **Download...** 按钮；
    - 选择 `efw_pack.py pack` 生成的有效容器文件（通常为 `*.efw`）；原始 `*.bin` 是打包输入，不能直接当作包含 EFW 头的 FoE 容器上传，除非设备另有明确支持；
-   - 在 Edit FoE Name 对话框中输入请求文件名，必须符合本地解析规则中的工程名、目标名（`1..4` 为 `MCU`/`FPGA`/`SII`/`EEPROM`，`5..65535` 为唯一大写四位十六进制 `T0005`～`TFFFF`）、版本和小写 `.efw` 扩展名，且请求名总长不超过 31 字节（如 `SERVO_DRV_MCU_V1.0.0.0.efw` 或 `SERVO_DRV_T002A_V1.0.0.0.efw`）；工程名对应打包参数 `--project-name`（通常与 `BOOTLOADER_PROJECT_NAME` 相同），不是数值型 `--project-id`；
+   - 在 Edit FoE Name 对话框中输入请求文件名：TwinCAT 的 `Download...` 弹出该对话框时可能默认只填文件名 stem（缺少 `.efw` 后缀），若直接下发缺少 `.efw` 会导致 WRQ 被拒绝。请求名必须符合本地解析规则中的工程名、大写目标名（`1..4` 为 `MCU`/`FPGA`/`SII`/`EEPROM`，`5..65535` 为唯一大写四位十六进制 `T0005`～`TFFFF`）、版本和小写 `.efw` 扩展名，且总长不超过 31 字节（如 `NAC_MCU_V1.0.0.0.efw` 或 `SERVO_DRV_T002A_V1.0.0.0.efw`；工程名对应 `--project-name`，不是数值型 `--project-id`）。两条可用做法：
+     1. **上位机手动核对**：在 `Edit FoE Name` 中手动确认并补全完整远端名称（例如 `NAC_MCU_V1.0.0.0.efw`）；
+     2. **移植层有界补全**：在移植层 `foe_write()` 入口对无 `.efw` 后缀的请求名做有界拼接补全（同时覆盖已有 `.efw` 后缀直接透传、以及无后缀且总长 `<= 31` 字节时补全 `.efw` 两种情况）。
+   - **保留原始 FoE 错误码**：移植层应保留核心/适配器返回的原始 FoE 错误码（例如 `0x8001 (Not Found)`），不要统一覆写为通用错误码，以便实战排查时快速区分文件名/目标未找到故障与程序写入故障；
    - 若从站启用了密码保护，填入对应的十六进制密码（Password）；
 4. **监控下载进度**：
    - 点击 OK 开始传输。观察 TwinCAT 状态栏传输进度条；
