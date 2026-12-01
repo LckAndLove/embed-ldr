@@ -242,6 +242,56 @@ def main() -> None:
         assert "0x001C" in cmp_fail.stderr
         run_cli(str(esi_file), "--compare-bin", str(board_bin), "--ignore-serial")
 
+        # 7. LCK-9: <Eeprom><BootStrap> hex, 0x0040..0x0045=0xFF, Strings order, and semantic ref checks
+        nac_esi_xml = SAMPLE_ESI_XML.replace(
+            "<Name>NAC EtherCAT Slave</Name>",
+            "<Name>NAC-CoE-Demo</Name>",
+        ).replace(
+            "<GroupType>Drives</GroupType>",
+            "<GroupType>SSC_Device</GroupType>",
+        ).replace(
+            '<BootStrap RecvStart="#x1000" RecvLength="128" SendStart="#x1080" SendLength="128"/>\n          ',
+            "",
+        ).replace(
+            '<Standard RecvStart="#x1000" RecvLength="128" SendStart="#x1080" SendLength="128"/>\n          ',
+            "",
+        ).replace(
+            "<ConfigData>0506034464000000000000000000</ConfigData>",
+            "<ConfigData>0506034464000000000000000000</ConfigData>\n          <BootStrap>0010800080108000</BootStrap>",
+        )
+        nac_esi = tmp_path / "NAC_CoE_ESI_real.xml"
+        nac_esi.write_text(nac_esi_xml, encoding="utf-8")
+        nac_bin = tmp_path / "nac_real_sii.bin"
+        run_cli(str(nac_esi), "--bin-out", str(nac_bin))
+        nac_bytes = nac_bin.read_bytes()
+        assert nac_bytes[0x0028:0x0030] == bytes.fromhex("0010800080108000")
+        assert nac_bytes[0x0030:0x0038] == bytes.fromhex("0010800080108000")
+        assert nac_bytes[0x0040:0x0046] == b"\xFF" * 6
+
+        sys.path.insert(0, str(ROOT / "tools"))
+        import esi2sii as esi2sii_mod
+        parsed = esi2sii_mod.parse_sii_image(nac_bytes)
+        assert parsed["strings"][0] == "NAC-CoE-Demo"
+        assert parsed["strings"][1] == "SSC_Device"
+        assert parsed["general"]["name"] == "NAC-CoE-Demo"
+        assert parsed["general"]["group"] == "SSC_Device"
+        assert parsed["general"]["order"] == "NAC_SERVO"
+
+        # Corrupt a string reference inside General category -> semantic compare must catch it
+        bad_ref = bytearray(nac_bytes)
+        # General category starts after Strings category; find General payload and swap GroupIdx/NameIdx
+        off = 0x0080
+        while off < len(bad_ref):
+            ct, wl = struct.unpack_from("<HH", bad_ref, off)
+            if ct == 0x001E:
+                bad_ref[off + 4] = 99  # out-of-range string index
+                break
+            off += 4 + wl * 2
+        bad_ref_bin = tmp_path / "bad_ref.bin"
+        bad_ref_bin.write_bytes(bytes(bad_ref))
+        bad_sem = run_cli(str(nac_esi), "--compare-bin", str(bad_ref_bin), "--semantic", check=False)
+        assert bad_sem.returncode != 0
+
     print("PASS: esi2sii generates valid SII BIN/C header, supports idempotent writes and regression diff")
 
 

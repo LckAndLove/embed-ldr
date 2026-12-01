@@ -252,12 +252,13 @@ def encode_category(cat_type: int, payload: bytes) -> bytes:
 
 
 def encode_general_category(device: ET.Element, strings: StringTable) -> bytes:
+    # Match TwinCAT string table ordering: Device Name -> GroupType -> Type/Order
+    name_idx = strings.add(child_text(device, "Name"))
     group_idx = strings.add(child_text(device, "GroupType"))
     img_idx = 0
     type_el = find_child(device, "Type")
     order_str = type_el.text.strip() if (type_el is not None and type_el.text) else ""
     order_idx = strings.add(order_str)
-    name_idx = strings.add(child_text(device, "Name"))
 
     mbx_el = find_child(device, "Mailbox")
     coe_el = find_child(mbx_el, "CoE")
@@ -448,10 +449,18 @@ def build_sii_image(
     revision_no = parse_etg_int(type_el.attrib.get("RevisionNo"))
 
     mbx_el = find_child(device_el, "Mailbox")
-    boot_rx_off, boot_rx_len, boot_tx_off, boot_tx_len = parse_mailbox_pair(mbx_el, "BootStrap")
+    eeprom_bootstrap_hex = child_text(eeprom_el, "BootStrap")
+    bootstrap_raw: bytes | None = None
+    if eeprom_bootstrap_hex:
+        bootstrap_raw = parse_hex_bytes(eeprom_bootstrap_hex)
+        if len(bootstrap_raw) != 8:
+            raise ValueError(f"<Eeprom>/<BootStrap> 必须为 8 字节 (16 hex 字符)，当前 {len(bootstrap_raw)} 字节")
+    else:
+        boot_rx_off, boot_rx_len, boot_tx_off, boot_tx_len = parse_mailbox_pair(mbx_el, "BootStrap")
+
     std_rx_off, std_rx_len, std_tx_off, std_tx_len = parse_mailbox_pair(mbx_el, "Standard")
-    if std_rx_off == 0 and std_rx_len == 0 and mbx_el is not None:
-        # Some ESI files put Standard mailbox directly on <Sm> or <Mailbox> without <Standard> wrapper
+    if std_rx_off == 0 and std_rx_len == 0:
+        # Some ESI files put Standard mailbox directly on <Sm> without <Standard> wrapper
         for sm in find_children(device_el, "Sm"):
             sm_type = (sm.text or "").strip().upper()
             if sm_type == "MBOXOUT" and std_rx_off == 0:
@@ -482,9 +491,14 @@ def build_sii_image(
     header[0x000E] = crc8
     header[0x000F] = 0x00
     struct.pack_into("<IIII", header, 0x0010, vendor_id, product_code, revision_no, serial_no)
-    struct.pack_into("<HHHH", header, 0x0028, boot_rx_off, boot_rx_len, boot_tx_off, boot_tx_len)
+    if bootstrap_raw is not None:
+        header[0x0028:0x0030] = bootstrap_raw
+    else:
+        struct.pack_into("<HHHH", header, 0x0028, boot_rx_off, boot_rx_len, boot_tx_off, boot_tx_len)
     struct.pack_into("<HHHH", header, 0x0030, std_rx_off, std_rx_len, std_tx_off, std_tx_len)
     struct.pack_into("<H", header, 0x0038, mbx_proto)
+    # ETG.2010 reserved words 0x0020..0x0022 (byte offsets 0x0040..0x0045) match TwinCAT 0xFF fill
+    header[0x0040:0x0046] = b"\xFF" * 6
 
     size_kbit_minus_1 = (byte_size // 128) - 1
     struct.pack_into("<HH", header, 0x007C, size_kbit_minus_1, SII_VERSION)
@@ -600,6 +614,116 @@ def compare_sii_bins(generated: bytes, reference: bytes, ignore_serial: bool = F
     return diffs
 
 
+def parse_sii_image(data: bytes) -> dict:
+    """Parse SII header, categories, and resolve all 1-based string references."""
+    if len(data) < SII_HEADER_BYTES:
+        raise ValueError(f"SII 镜像长度不足 {SII_HEADER_BYTES} 字节: {len(data)}")
+    header = data[:SII_HEADER_BYTES]
+    crc_calc = sii_crc8(header[0x0000:0x000E])
+    crc_stored = header[0x000E]
+    raw_cats: dict[int, bytes] = {}
+    off = SII_HEADER_BYTES
+    while off + 2 <= len(data):
+        cat_type = struct.unpack_from("<H", data, off)[0]
+        if cat_type == CAT_END:
+            break
+        if off + 4 > len(data):
+            raise ValueError(f"Category 0x{cat_type:04X} 头部截断")
+        word_len = struct.unpack_from("<H", data, off + 2)[0]
+        end = off + 4 + word_len * 2
+        if end > len(data):
+            raise ValueError(f"Category 0x{cat_type:04X} 超出镜像边界")
+        raw_cats[cat_type] = data[off + 4 : end]
+        off = end
+
+    strings_list: list[str] = []
+    if CAT_STRINGS in raw_cats and raw_cats[CAT_STRINGS]:
+        sb = raw_cats[CAT_STRINGS]
+        n_str = sb[0]
+        pos = 1
+        for _ in range(n_str):
+            if pos >= len(sb):
+                raise ValueError("Strings Category 截断")
+            slen = sb[pos]
+            pos += 1
+            if pos + slen > len(sb):
+                raise ValueError("Strings 条目长度越界")
+            strings_list.append(sb[pos : pos + slen].decode("utf-8", errors="replace"))
+            pos += slen
+
+    def resolve_str(idx: int, ctx: str) -> str:
+        if idx == 0:
+            return ""
+        if idx > len(strings_list):
+            raise ValueError(f"{ctx} 引用越界 String Index={idx} (Strings 总数={len(strings_list)})")
+        return strings_list[idx - 1]
+
+    resolved: dict = {
+        "crc_ok": (crc_calc == crc_stored),
+        "bootstrap": header[0x0028:0x0030],
+        "standard": header[0x0030:0x0038],
+        "vendor_product_rev": header[0x0010:0x001C],
+        "mbx_proto": header[0x0038:0x003A],
+        "size_and_ver": header[0x007C:0x0080],
+        "strings": strings_list,
+    }
+
+    if CAT_GENERAL in raw_cats and len(raw_cats[CAT_GENERAL]) >= 18:
+        g = raw_cats[CAT_GENERAL]
+        resolved["general"] = {
+            "group": resolve_str(g[0], "General.GroupIdx"),
+            "img": resolve_str(g[1], "General.ImgIdx"),
+            "order": resolve_str(g[2], "General.OrderIdx"),
+            "name": resolve_str(g[3], "General.NameIdx"),
+            "flags_and_rest": g[4:],
+        }
+
+    for key, cat_id in (("txpdo", CAT_TXPDO), ("rxpdo", CAT_RXPDO)):
+        if cat_id in raw_cats:
+            pb = raw_cats[cat_id]
+            pdos = []
+            p = 0
+            while p + 8 <= len(pb):
+                p_idx, n_ent, sm_i, dc_s, n_idx, p_flags = struct.unpack_from("<HBBBBH", pb, p)
+                p += 8
+                entries = []
+                for _ in range(n_ent):
+                    e_idx, e_sub, e_nidx, e_dt, e_blen, e_flags = struct.unpack_from("<HBBBBH", pb, p)
+                    p += 8
+                    entries.append((e_idx, e_sub, resolve_str(e_nidx, f"{key}.Entry.NameIdx"), e_dt, e_blen, e_flags))
+                pdos.append((p_idx, sm_i, dc_s, resolve_str(n_idx, f"{key}.NameIdx"), p_flags, entries))
+            resolved[key] = pdos
+
+    if CAT_SYNCM in raw_cats:
+        resolved["syncm"] = raw_cats[CAT_SYNCM]
+    if CAT_FMMU in raw_cats:
+        resolved["fmmu"] = raw_cats[CAT_FMMU]
+    if CAT_DC in raw_cats:
+        db = raw_cats[CAT_DC]
+        dcs = []
+        p = 0
+        while p + 24 <= len(db):
+            c0, s0, s1, c1f, aa, c0f, n_i, d_i, rsv = struct.unpack_from("<IiihHhBB4s", db, p)
+            p += 24
+            dcs.append((c0, s0, s1, c1f, aa, c0f, resolve_str(n_i, "DC.NameIdx"), resolve_str(d_i, "DC.DescIdx"), rsv))
+        resolved["dc"] = dcs
+
+    return resolved
+
+
+def compare_sii_semantic(generated: bytes, reference: bytes) -> list[str]:
+    """Compare two SII images semantically, separating string order from reference/field errors."""
+    g = parse_sii_image(generated)
+    r = parse_sii_image(reference)
+    issues: list[str] = []
+    if not g["crc_ok"] or not r["crc_ok"]:
+        issues.append(f"CRC-8 校验异常: generated={g['crc_ok']}, reference={r['crc_ok']}")
+    for field in ("bootstrap", "standard", "vendor_product_rev", "mbx_proto", "size_and_ver", "general", "syncm", "fmmu", "txpdo", "rxpdo", "dc"):
+        if g.get(field) != r.get(field):
+            issues.append(f"语义字段或字符串引用不一致: {field}")
+    return issues
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Convert EtherCAT ESI XML to SII EEPROM binary and C header.")
     parser.add_argument("--version", action="version", version=f"esi2sii {VERSION} (built {BUILD_DATE})")
@@ -613,6 +737,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--if-newer", action="store_true", help="Skip rewriting outputs when content is unchanged")
     parser.add_argument("--compare-bin", type=Path, default=None, help="Compare generated BIN against reference SII BIN")
     parser.add_argument("--ignore-serial", action="store_true", help="Ignore SerialNo (0x001C..0x001F) in --compare-bin")
+    parser.add_argument("--semantic", action="store_true", help="Allow Strings table ordering differences when all resolved references and fields match")
     args = parser.parse_args(argv)
 
     if args.bin_out is None and args.c_header_out is None and args.compare_bin is None:
@@ -640,11 +765,20 @@ def main(argv: list[str] | None = None) -> int:
         ref_bytes = args.compare_bin.read_bytes()
         diffs = compare_sii_bins(image, ref_bytes, ignore_serial=args.ignore_serial)
         if diffs:
+            sem_issues = compare_sii_semantic(image, ref_bytes)
+            if not sem_issues and args.semantic:
+                print(f"[esi2sii] MATCH (semantic): functional fields and all resolved string references match {args.compare_bin} ({len(diffs)} byte ordering diff)")
+                return 0
             print(f"[esi2sii] DIFF: found {len(diffs)} byte difference(s) vs {args.compare_bin}:", file=sys.stderr)
             for off, g, r in diffs[:32]:
                 g_s = f"0x{g:02X}" if g >= 0 else "EOF"
                 r_s = f"0x{r:02X}" if r >= 0 else "EOF"
                 print(f"  offset 0x{off:04X}: generated={g_s} reference={r_s}", file=sys.stderr)
+            if not sem_issues:
+                print("  [semantic] NOTE: functional fields and resolved string references match (byte diffs are Strings ordering/padding only).", file=sys.stderr)
+            else:
+                for issue in sem_issues:
+                    print(f"  [semantic] ERROR: {issue}", file=sys.stderr)
             return 1
         print(f"[esi2sii] MATCH: generated SII matches {args.compare_bin} ({len(image)} bytes)")
 
