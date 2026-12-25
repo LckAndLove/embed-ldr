@@ -129,48 +129,33 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 12
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'pnpm'
-          cache-dependency-path: gui/pnpm-lock.yaml
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: gui/src-tauri -> target
-      - name: Install GUI dependencies and check frontend
-        working-directory: gui
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm run check
-          pnpm run build
+          workspaces: gui -> target
       - name: Run Rust clippy and cross-regression tests
-        working-directory: gui/src-tauri
+        working-directory: gui
         run: |
           cargo clippy --all-targets -- -D warnings
           cargo test
-      - name: Build Windows GUI (NSIS installer & portable binary)
+      - name: Build pure Rust Windows GUI
         working-directory: gui
-        run: pnpm tauri build --bundles nsis
+        run: cargo build --release
       - name: Package Windows GUI release assets and checksums
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist/gui-win | Out-Null
 
-          $setup = Get-ChildItem gui/src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
-          if (-not $setup) { throw 'NSIS setup installer not found' }
-          $setupOut = 'dist/gui-win/embed-ldr-gui-windows-x64-setup.exe'
-          Copy-Item $setup.FullName $setupOut -Force
-          $setupHash = (Get-FileHash $setupOut -Algorithm SHA256).Hash.ToLowerInvariant()
-          [IO.File]::WriteAllText("$pwd/$setupOut.sha256", "$setupHash  embed-ldr-gui-windows-x64-setup.exe`n", [Text.Encoding]::ASCII)
+          $exe = 'gui/target/release/embed-ldr-packager.exe'
+          if (-not (Test-Path $exe)) { throw 'GUI executable not found' }
 
-          $exe = 'gui/src-tauri/target/release/embed-ldr-packager.exe'
-          if (-not (Test-Path $exe)) { throw 'Portable GUI executable not found' }
+          $exeOut = 'dist/gui-win/embed-ldr-gui-windows-x64.exe'
+          Copy-Item $exe $exeOut -Force
+          $exeHash = (Get-FileHash $exeOut -Algorithm SHA256).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText("$pwd/$exeOut.sha256", "$exeHash  embed-ldr-gui-windows-x64.exe`n", [Text.Encoding]::ASCII)
+
           $zipOut = 'dist/gui-win/embed-ldr-gui-windows-x64-portable.zip'
           Compress-Archive -Path $exe, LICENSE -DestinationPath $zipOut -Force
           $zipHash = (Get-FileHash $zipOut -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -200,43 +185,65 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 12
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'pnpm'
-          cache-dependency-path: gui/pnpm-lock.yaml
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
           components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: gui/src-tauri -> target
-      - name: Install GUI dependencies and check frontend
-        working-directory: gui
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm run check
-          pnpm run build
+          workspaces: gui -> target
       - name: Run Rust clippy and cross-regression tests
-        working-directory: gui/src-tauri
+        working-directory: gui
         run: |
           cargo clippy --all-targets -- -D warnings
           cargo test
-      - name: Build macOS Universal GUI (.app)
+      - name: Build macOS Universal pure Rust GUI (.app)
         working-directory: gui
-        run: pnpm tauri build --target universal-apple-darwin --bundles app
+        run: |
+          cargo build --release --target aarch64-apple-darwin
+          cargo build --release --target x86_64-apple-darwin
       - name: Package macOS GUI release asset and checksum
         shell: bash
         run: |
           mkdir -p dist/gui-macos
           STAGE_DIR="$RUNNER_TEMP/macos-gui-stage"
+          APP_DIR="$STAGE_DIR/embed-ldr-packager.app"
           rm -rf "$STAGE_DIR"
-          mkdir -p "$STAGE_DIR"
-          cp -R gui/src-tauri/target/universal-apple-darwin/release/bundle/macos/embed-ldr-packager.app "$STAGE_DIR/"
+          mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
+          lipo -create \
+            gui/target/aarch64-apple-darwin/release/embed-ldr-packager \
+            gui/target/x86_64-apple-darwin/release/embed-ldr-packager \
+            -output "$APP_DIR/Contents/MacOS/embed-ldr-packager"
+          chmod +x "$APP_DIR/Contents/MacOS/embed-ldr-packager"
+          cp gui/icons/icon.icns "$APP_DIR/Contents/Resources/icon.icns"
+          cat > "$APP_DIR/Contents/Info.plist" << 'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleExecutable</key>
+            <string>embed-ldr-packager</string>
+            <key>CFBundleIconFile</key>
+            <string>icon.icns</string>
+            <key>CFBundleIdentifier</key>
+            <string>io.github.lckandlove.embed-ldr-packager</string>
+            <key>CFBundleName</key>
+            <string>embed-ldr-packager</string>
+            <key>CFBundleDisplayName</key>
+            <string>embed-ldr 升级包工具</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>CFBundleShortVersionString</key>
+            <string>0.2.0</string>
+            <key>CFBundleVersion</key>
+            <string>0.2.0</string>
+            <key>NSHighResolutionCapable</key>
+            <true/>
+            <key>LSMinimumSystemVersion</key>
+            <string>12.0</string>
+          </dict>
+          </plist>
+          PLIST
           cp LICENSE "$STAGE_DIR/"
           ditto -c -k --sequesterRsrc "$STAGE_DIR" dist/gui-macos/embed-ldr-gui-macos-universal.zip
           (cd dist/gui-macos && shasum -a 256 embed-ldr-gui-macos-universal.zip > embed-ldr-gui-macos-universal.zip.sha256)
@@ -283,8 +290,8 @@ jobs:
             echo
             echo '## 发布产物与使用'
             echo
-            echo '- **桌面 GUI（Windows x64）**：`embed-ldr-gui-windows-x64-setup.exe`（安装包）或 `embed-ldr-gui-windows-x64-portable.zip`（解压即用便携版），内置生成升级包、查验/解包（含产线只读门禁）、产线合包与 ESI 转 SII，无需安装 Python。'
-            echo '- **桌面 GUI（macOS Universal，Apple Silicon & Intel）**：下载 `embed-ldr-gui-macos-universal.zip` 解压打开 `embed-ldr-packager.app`（首次打开若遇未签名提示，可在终端执行 `xattr -cr embed-ldr-packager.app` 或右键打开）。'
+            echo '- **桌面 GUI（Windows x64，纯原生 Rust 单文件）**：`embed-ldr-gui-windows-x64.exe`（双击即用）或 `embed-ldr-gui-windows-x64-portable.zip`（含 LICENSE），零 WebView / 零 Python 依赖，默认主屏仅保留「拖入 `.bin` → 填版本号 → 生成升级包」，高级参数与查验/合包/ESI 已收拢。'
+            echo '- **桌面 GUI（macOS Universal，Apple Silicon & Intel，纯原生 Rust）**：下载 `embed-ldr-gui-macos-universal.zip` 解压打开 `embed-ldr-packager.app`（首次打开若遇未签名提示，可在终端执行 `xattr -cr embed-ldr-packager.app` 或右键打开）。'
             echo '- **命令行工具（Windows x64 CLI）**：下载 `embed-ldr-cli-windows-x64.zip`，解压后包含 `ecat-efw.exe` 与 `esi2sii.exe`；在 PowerShell 运行 `./ecat-efw.exe --help` 与 `./esi2sii.exe --help`。'
             echo '- 全部产物均附带 `.sha256` 校验文件，并通过 C/Python 宿主回归、ASan/UBSan、SOES 基线与 Rust 逐字节交叉测试。'
             echo '- 这是测试版，桌面端与 CLI 程序均未进行代码签名；真实 MCU 板卡与主站升级尚未验证。'
