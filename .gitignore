@@ -11,11 +11,8 @@ dist/
 .foe_manifest.json
 .foe_build.lock
 
-# GUI build & dependency artifacts
-gui/node_modules/
-gui/dist/
-gui/src-tauri/target/
-gui/src-tauri/gen/schemas/
+# GUI build artifacts
+gui/target/
 
 # Firmware binaries and packages
 *.bin
