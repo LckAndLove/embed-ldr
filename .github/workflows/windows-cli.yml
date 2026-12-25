@@ -109,9 +109,146 @@ jobs:
             dist/embed-ldr-cli-windows-x64.zip
             dist/embed-ldr-cli-windows-x64.zip.sha256
           if-no-files-found: error
+
+  build-gui-windows:
+    runs-on: windows-2022
+    env:
+      PYTHONUTF8: '1'
+      PYTHON: python
+    steps:
+      - name: Require prerelease tag
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ($env:TAG -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+-(alpha|beta|rc)\.[0-9]+$') {
+            throw 'Use a prerelease tag such as v0.1.0-alpha.1'
+          }
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+          cache-dependency-path: gui/pnpm-lock.yaml
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: gui/src-tauri -> target
+      - name: Install GUI dependencies and check frontend
+        working-directory: gui
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run check
+          pnpm run build
+      - name: Run Rust clippy and cross-regression tests
+        working-directory: gui/src-tauri
+        run: |
+          cargo clippy --all-targets -- -D warnings
+          cargo test
+      - name: Build Windows GUI (NSIS installer & portable binary)
+        working-directory: gui
+        run: pnpm tauri build --bundles nsis
+      - name: Package Windows GUI release assets and checksums
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/gui-win | Out-Null
+
+          $setup = Get-ChildItem gui/src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          if (-not $setup) { throw 'NSIS setup installer not found' }
+          $setupOut = 'dist/gui-win/embed-ldr-gui-windows-x64-setup.exe'
+          Copy-Item $setup.FullName $setupOut -Force
+          $setupHash = (Get-FileHash $setupOut -Algorithm SHA256).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText("$pwd/$setupOut.sha256", "$setupHash  embed-ldr-gui-windows-x64-setup.exe`n", [Text.Encoding]::ASCII)
+
+          $exe = 'gui/src-tauri/target/release/embed-ldr-packager.exe'
+          if (-not (Test-Path $exe)) { throw 'Portable GUI executable not found' }
+          $zipOut = 'dist/gui-win/embed-ldr-gui-windows-x64-portable.zip'
+          Compress-Archive -Path $exe, LICENSE -DestinationPath $zipOut -Force
+          $zipHash = (Get-FileHash $zipOut -Algorithm SHA256).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText("$pwd/$zipOut.sha256", "$zipHash  embed-ldr-gui-windows-x64-portable.zip`n", [Text.Encoding]::ASCII)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: embed-ldr-gui-windows-x64
+          path: dist/gui-win/*
+          if-no-files-found: error
+
+  build-gui-macos:
+    runs-on: macos-14
+    env:
+      PYTHON: python3
+    steps:
+      - name: Require prerelease tag
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-(alpha|beta|rc)\.[0-9]+$ ]]; then
+            echo "Use a prerelease tag such as v0.1.0-alpha.1" >&2
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+          cache-dependency-path: gui/pnpm-lock.yaml
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: gui/src-tauri -> target
+      - name: Install GUI dependencies and check frontend
+        working-directory: gui
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run check
+          pnpm run build
+      - name: Run Rust clippy and cross-regression tests
+        working-directory: gui/src-tauri
+        run: |
+          cargo clippy --all-targets -- -D warnings
+          cargo test
+      - name: Build macOS Universal GUI (.app)
+        working-directory: gui
+        run: pnpm tauri build --target universal-apple-darwin --bundles app
+      - name: Package macOS GUI release asset and checksum
+        shell: bash
+        run: |
+          mkdir -p dist/gui-macos
+          STAGE_DIR="$RUNNER_TEMP/macos-gui-stage"
+          rm -rf "$STAGE_DIR"
+          mkdir -p "$STAGE_DIR"
+          cp -R gui/src-tauri/target/universal-apple-darwin/release/bundle/macos/embed-ldr-packager.app "$STAGE_DIR/"
+          cp LICENSE "$STAGE_DIR/"
+          ditto -c -k --sequesterRsrc "$STAGE_DIR" dist/gui-macos/embed-ldr-gui-macos-universal.zip
+          (cd dist/gui-macos && shasum -a 256 embed-ldr-gui-macos-universal.zip > embed-ldr-gui-macos-universal.zip.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: embed-ldr-gui-macos-universal
+          path: dist/gui-macos/*
+          if-no-files-found: error
+
   release:
     if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
-    needs: [build, host-tests]
+    needs: [build, build-gui-windows, build-gui-macos, host-tests]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -122,6 +259,14 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: embed-ldr-cli-windows-x64
+          path: release
+      - uses: actions/download-artifact@v4
+        with:
+          name: embed-ldr-gui-windows-x64
+          path: release
+      - uses: actions/download-artifact@v4
+        with:
+          name: embed-ldr-gui-macos-universal
           path: release
       - name: Prepare release notes
         shell: bash
@@ -136,11 +281,13 @@ jobs:
               git log --no-merges -10 --format='- %s' HEAD
             fi
             echo
-            echo '## 使用与验证'
+            echo '## 发布产物与使用'
             echo
-            echo '- 下载 Windows x64 ZIP，解压后包含 `ecat-efw.exe` 与 `esi2sii.exe`；在 PowerShell 运行 `./ecat-efw.exe --help` 与 `./esi2sii.exe --help`。'
-            echo '- 附带 SHA-256 校验文件；Windows CLI 构建及自动测试通过。'
-            echo '- 这是测试版，程序未签名；真实 MCU 板卡与主站升级尚未验证。'
+            echo '- **桌面 GUI（Windows x64）**：`embed-ldr-gui-windows-x64-setup.exe`（安装包）或 `embed-ldr-gui-windows-x64-portable.zip`（解压即用便携版），内置生成升级包、查验/解包（含产线只读门禁）、产线合包与 ESI 转 SII，无需安装 Python。'
+            echo '- **桌面 GUI（macOS Universal，Apple Silicon & Intel）**：下载 `embed-ldr-gui-macos-universal.zip` 解压打开 `embed-ldr-packager.app`（首次打开若遇未签名提示，可在终端执行 `xattr -cr embed-ldr-packager.app` 或右键打开）。'
+            echo '- **命令行工具（Windows x64 CLI）**：下载 `embed-ldr-cli-windows-x64.zip`，解压后包含 `ecat-efw.exe` 与 `esi2sii.exe`；在 PowerShell 运行 `./ecat-efw.exe --help` 与 `./esi2sii.exe --help`。'
+            echo '- 全部产物均附带 `.sha256` 校验文件，并通过 C/Python 宿主回归、ASan/UBSan、SOES 基线与 Rust 逐字节交叉测试。'
+            echo '- 这是测试版，桌面端与 CLI 程序均未进行代码签名；真实 MCU 板卡与主站升级尚未验证。'
           } > release-notes.md
       - name: Create release and upload assets
         env:
