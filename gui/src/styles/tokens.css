@@ -1,0 +1,129 @@
+:root {
+  /* Crisp studio-light industrial precision palette */
+  --bg-canvas: #f5f7fa;
+  --bg-sidebar: #eef2f7;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f1f5f9;
+  --bg-hover: #e8eef5;
+  --bg-input: #ffffff;
+
+  --text-primary: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #64748b;
+
+  --border-subtle: #e2e8f0;
+  --border-strong: #cbd5e1;
+
+  --accent: #1d4ed8;
+  --accent-hover: #1e40af;
+  --accent-soft: #eff6ff;
+  --accent-border: #bfdbfe;
+  --accent-text: #1d4ed8;
+
+  --ok: #059669;
+  --ok-strong: #047857;
+  --ok-soft: #ecfdf5;
+  --ok-border: #a7f3d0;
+
+  --warn: #d97706;
+  --warn-strong: #b45309;
+  --warn-soft: #fffbeb;
+  --warn-border: #fde68a;
+
+  --danger: #dc2626;
+  --danger-strong: #b91c1c;
+  --danger-soft: #fef2f2;
+  --danger-border: #fecaca;
+
+  --info: #0284c7;
+  --info-soft: #f0f9ff;
+  --info-border: #bae6fd;
+
+  --seg-bin: #4f46e5;
+  --seg-hex: #0d9488;
+  --seg-word: #7c3aed;
+
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 3px rgba(15, 23, 42, 0.03);
+  --shadow-modal: 0 20px 50px rgba(15, 23, 42, 0.18);
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "SF Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo,
+    Consolas, monospace;
+
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg-canvas: #0b1220;
+    --bg-sidebar: #0f172a;
+    --bg-surface: #131d31;
+    --bg-subtle: #1b2840;
+    --bg-hover: #22314e;
+    --bg-input: #0f1829;
+
+    --text-primary: #f1f5f9;
+    --text-secondary: #cbd5e1;
+    --text-muted: #94a3b8;
+
+    --border-subtle: #23324c;
+    --border-strong: #33486b;
+
+    --accent: #3b82f6;
+    --accent-hover: #60a5fa;
+    --accent-soft: rgba(59, 130, 246, 0.15);
+    --accent-border: rgba(96, 165, 250, 0.35);
+    --accent-text: #93c5fd;
+
+    --ok: #10b981;
+    --ok-strong: #34d399;
+    --ok-soft: rgba(16, 185, 129, 0.13);
+    --ok-border: rgba(52, 211, 153, 0.32);
+
+    --warn: #f59e0b;
+    --warn-strong: #fbbf24;
+    --warn-soft: rgba(245, 158, 11, 0.13);
+    --warn-border: rgba(251, 191, 36, 0.32);
+
+    --danger: #ef4444;
+    --danger-strong: #f87171;
+    --danger-soft: rgba(239, 68, 68, 0.14);
+    --danger-border: rgba(248, 113, 113, 0.35);
+
+    --info: #38bdf8;
+    --info-soft: rgba(56, 189, 248, 0.12);
+    --info-border: rgba(56, 189, 248, 0.32);
+
+    --seg-bin: #6366f1;
+    --seg-hex: #14b8a6;
+    --seg-word: #a855f7;
+
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25);
+    --shadow-modal: 0 24px 60px rgba(0, 0, 0, 0.55);
+  }
+}
+
+/* Quiet elastic press-and-rebound scale animation for click-to-copy pills */
+@keyframes elastic-copy-pop {
+  0% {
+    transform: scale(1);
+  }
+  28% {
+    transform: scale(0.955);
+  }
+  65% {
+    transform: scale(1.028);
+  }
+  85% {
+    transform: scale(0.994);
+  }
+  100% {
+    transform: scale(1);
+  }
+}

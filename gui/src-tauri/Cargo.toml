@@ -1,0 +1,37 @@
+[package]
+name = "embed-ldr-packager"
+version = "0.1.0"
+description = "embed-ldr 升级包工具 — 原生 EFW 固件打包、查验解包、产线合包与 ESI 转 SII 桌面工具"
+authors = ["LckAndLove"]
+license = "MIT"
+edition = "2021"
+
+[lib]
+name = "embed_ldr_packager_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-single-instance = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+crc32fast = "1"
+ed25519-dalek = { version = "2", features = ["digest", "zeroize"] }
+sha2 = "0.10"
+zeroize = { version = "1", features = ["derive"] }
+hex = "0.4"
+roxmltree = "0.20"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1
+panic = "abort"
