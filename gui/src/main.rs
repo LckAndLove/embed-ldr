@@ -59,8 +59,8 @@ fn main() -> eframe::Result<()> {
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("embed-ldr 升级包工具")
-        .with_inner_size([740.0, 540.0])
-        .with_min_inner_size([600.0, 440.0]);
+        .with_inner_size([740.0, 680.0])
+        .with_min_inner_size([560.0, 480.0]);
     if let Some(icon) = viewport_icon {
         viewport = viewport.with_icon(icon);
     }
@@ -74,6 +74,6 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "embed-ldr 升级包工具",
         options,
-        Box::new(move |cc| Ok(Box::new(app::PackagerApp::new(cc, config_dir, icon_data)))),
+        Box::new(move |cc| Ok(Box::new(app::PackagerApp::new(cc, config_dir)))),
     )
 }

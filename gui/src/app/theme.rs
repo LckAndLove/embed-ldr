@@ -3,8 +3,8 @@ use std::path::Path;
 use std::process::Command;
 
 use eframe::egui::{
-    self, Align, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Layout,
-    Margin, Response, RichText, Sense, Stroke, StrokeKind, Vec2,
+    self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Margin, Response,
+    RichText, Sense, Stroke, StrokeKind, Vec2,
 };
 
 pub const BG_CANVAS: Color32 = Color32::from_rgb(244, 246, 249);
@@ -53,13 +53,13 @@ pub fn apply_theme(ctx: &egui::Context) {
     visuals.widgets.noninteractive.corner_radius = CornerRadius::same(8);
 
     visuals.widgets.inactive.bg_fill = BG_CARD;
-    visuals.widgets.inactive.weak_bg_fill = BG_SUBTLE;
+    visuals.widgets.inactive.weak_bg_fill = BG_CARD;
     visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER_STRONG);
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, INK);
     visuals.widgets.inactive.corner_radius = CornerRadius::same(8);
 
     visuals.widgets.hovered.bg_fill = BG_SUBTLE;
-    visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(241, 245, 249);
+    visuals.widgets.hovered.weak_bg_fill = BG_SUBTLE;
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, ACCENT);
     visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, INK);
     visuals.widgets.hovered.corner_radius = CornerRadius::same(8);
@@ -70,9 +70,16 @@ pub fn apply_theme(ctx: &egui::Context) {
     visuals.widgets.active.fg_stroke = Stroke::new(1.0, ACCENT_HOVER);
     visuals.widgets.active.corner_radius = CornerRadius::same(8);
 
-    ctx.set_visuals(visuals);
+    visuals.widgets.open.bg_fill = BG_CARD;
+    visuals.widgets.open.weak_bg_fill = BG_CARD;
+    visuals.widgets.open.bg_stroke = Stroke::new(1.2, ACCENT);
+    visuals.widgets.open.fg_stroke = Stroke::new(1.0, INK);
+    visuals.widgets.open.corner_radius = CornerRadius::same(8);
+
+    visuals.text_edit_bg_color = Some(BG_CARD);
 
     let mut style = (*ctx.style_of(egui::Theme::Light)).clone();
+    style.visuals = visuals;
     style.spacing.item_spacing = Vec2::new(8.0, 8.0);
     style.spacing.button_padding = Vec2::new(12.0, 6.0);
     style.spacing.interact_size = Vec2::new(40.0, 30.0);
@@ -331,13 +338,4 @@ pub fn reveal_in_folder(path: &str) -> Result<(), String> {
             .map_err(|e| format!("打开文件管理器失败：{}", e))?;
     }
     Ok(())
-}
-
-pub fn row_space_between(ui: &mut egui::Ui, left: impl FnOnce(&mut egui::Ui), right: impl FnOnce(&mut egui::Ui)) {
-    ui.horizontal(|ui| {
-        left(ui);
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            right(ui);
-        });
-    });
 }

@@ -6,7 +6,7 @@ use embed_ldr_packager_lib::core::merge;
 use embed_ldr_packager_lib::types::MergeRequest;
 
 use super::theme;
-use super::PackagerApp;
+use super::{NoticeKind, PackagerApp};
 
 const SEG_COLORS: &[Color32] = &[
     Color32::from_rgb(13, 148, 136),
@@ -17,13 +17,10 @@ const SEG_COLORS: &[Color32] = &[
 ];
 
 impl PackagerApp {
-    pub(super) fn ui_merge_tab(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn ui_merge_body(&mut self, ui: &mut egui::Ui) {
         let mut dirty = false;
 
-        theme::card_frame().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-
-            ui.horizontal_wrapped(|ui| {
+        ui.horizontal_wrapped(|ui| {
                 if ui.button("+ 添加 .bin / .hex").clicked() {
                     if let Some(path) = rfd::FileDialog::new()
                         .add_filter("镜像文件", &["bin", "hex"])
@@ -59,8 +56,8 @@ impl PackagerApp {
                         .save_file()
                     {
                         match merge::export_merge_json(&path.to_string_lossy(), &self.merge_cfg, true) {
-                            Ok(saved) => self.merge_status = Some((true, format!("已导出：{}", saved))),
-                            Err(e) => self.merge_status = Some((false, e)),
+                            Ok(saved) => self.notify(NoticeKind::Ok, format!("已导出：{}", saved)),
+                            Err(e) => self.notify(NoticeKind::Err, e),
                         }
                     }
                 }
@@ -87,14 +84,24 @@ impl PackagerApp {
                             .and_then(|s| s.to_str())
                             .unwrap_or(&seg.path);
                         let color = SEG_COLORS[idx % SEG_COLORS.len()];
-                        let (dot, _) = ui.allocate_exact_size(Vec2::splat(10.0), egui::Sense::hover());
-                        ui.painter().circle_filled(dot.center(), 4.5, color);
-
-                        ui.label(RichText::new(name).monospace().size(13.0))
-                            .on_hover_text(&seg.path);
+                        let name_w = (ui.available_width() - 210.0).max(80.0);
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(name_w, 26.0),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                let (dot, _) = ui
+                                    .allocate_exact_size(Vec2::splat(10.0), egui::Sense::hover());
+                                ui.painter().circle_filled(dot.center(), 4.5, color);
+                                ui.add(
+                                    egui::Label::new(RichText::new(name).monospace().size(13.0))
+                                        .truncate(),
+                                )
+                                .on_hover_text(&seg.path);
+                            },
+                        );
 
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.small_button("×").on_hover_text("删除此段").clicked() {
+                            if ui.button("×").on_hover_text("删除此段").clicked() {
                                 remove_seg = Some(idx);
                             }
                             let mut addr_str = seg.addr.clone().unwrap_or_default();
@@ -147,7 +154,7 @@ impl PackagerApp {
                             dirty = true;
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.small_button("×").on_hover_text("删除此字").clicked() {
+                            if ui.button("×").on_hover_text("删除此字").clicked() {
                                 remove_word = Some(idx);
                             }
                         });
@@ -212,19 +219,6 @@ impl PackagerApp {
                     let resp = ui.interact(r, ui.scope_id().with(("reg", idx)), egui::Sense::hover());
                     resp.on_hover_text(tip);
                 }
-
-                for ov in &analysis.overlaps {
-                    ui.add_space(4.0);
-                    theme::banner(ui, &ov.message, theme::ERR_BG, theme::ERR_BORDER, theme::ERR_TEXT);
-                }
-                for oob in &analysis.out_of_bounds {
-                    ui.add_space(4.0);
-                    theme::banner(ui, oob, theme::ERR_BG, theme::ERR_BORDER, theme::ERR_TEXT);
-                }
-                for err in &analysis.errors {
-                    ui.add_space(4.0);
-                    theme::banner(ui, err, theme::ERR_BG, theme::ERR_BORDER, theme::ERR_TEXT);
-                }
             }
 
             // Collapsible Flash parameters
@@ -287,17 +281,6 @@ impl PackagerApp {
                 });
             });
 
-            if let Some((ok, msg)) = &self.merge_status {
-                ui.add_space(8.0);
-                let (bg, bd, fg) = if *ok {
-                    (theme::OK_BG, theme::OK_BORDER, theme::OK_TEXT)
-                } else {
-                    (theme::ERR_BG, theme::ERR_BORDER, theme::ERR_TEXT)
-                };
-                theme::banner(ui, msg, bg, bd, fg);
-            }
-        });
-
         if dirty {
             self.refresh_merge_analysis();
         }
@@ -313,19 +296,16 @@ impl PackagerApp {
         };
         match merge::execute_merge(&req) {
             Ok(res) => {
-                let target = res
-                    .hex_out_path
-                    .or(res.bin_out_path)
-                    .unwrap_or_default();
-                self.merge_status = Some((
-                    true,
+                let target = res.hex_out_path.or(res.bin_out_path).unwrap_or_default();
+                self.notify(
+                    NoticeKind::Ok,
                     format!(
-                        "已导出：{}（范围 {} .. {}）",
+                        "已导出：{}（{} .. {}）",
                         target, res.min_addr_hex, res.max_end_hex
                     ),
-                ));
+                );
             }
-            Err(e) => self.merge_status = Some((false, e)),
+            Err(e) => self.notify(NoticeKind::Err, e),
         }
     }
 }

@@ -6,7 +6,7 @@ use embed_ldr_packager_lib::core::{efw, profiles};
 use embed_ldr_packager_lib::types::{PackRequest, SavedProfile};
 
 use super::theme;
-use super::PackagerApp;
+use super::{NoticeKind, PackagerApp};
 
 fn bump_version_string(raw: &str) -> String {
     let trimmed = raw.trim().trim_start_matches(['V', 'v']);
@@ -42,14 +42,13 @@ fn bump_version_string(raw: &str) -> String {
 }
 
 impl PackagerApp {
-    pub(super) fn ui_pack_tab(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn ui_pack_primary(&mut self, ui: &mut egui::Ui) {
         let mut changed = false;
 
-        // ── Main Card: Dead-simple 3-step workflow ──────────────────────────
         theme::card_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
 
-            // 1. Firmware .bin picker
+            // 1. Firmware .bin picker (fixed height, elastic width)
             ui.label(RichText::new("1. 固件文件").size(13.0).color(theme::INK_MUTED));
             ui.add_space(4.0);
 
@@ -68,36 +67,61 @@ impl PackagerApp {
                     },
                 ))
                 .corner_radius(CornerRadius::same(10))
-                .inner_margin(Margin::symmetric(14, 14))
+                .inner_margin(Margin::symmetric(14, 10))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
+                    ui.set_height(44.0);
                     let cur_bin = self.bin_path.clone();
                     let cur_size = self.preview.bin_size;
+                    let has_nearby = self.nearby_config.is_some();
+                    let mut apply_nearby = false;
                     let mut picked_bin = None;
-                    theme::row_space_between(
-                        ui,
-                        |ui| {
-                            ui.vertical(|ui| {
+
+                    ui.horizontal_centered(|ui| {
+                        let right_reserve = if has_nearby { 210.0 } else { 108.0 };
+                        let left_w = (ui.available_width() - right_reserve).max(120.0);
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(left_w, 40.0),
+                            Layout::left_to_right(Align::Center),
+                            |ui| {
                                 if let Some(path) = &cur_bin {
-                                    let name = Path::new(path)
-                                        .file_name()
-                                        .and_then(|s| s.to_str())
-                                        .unwrap_or(path);
-                                    ui.label(RichText::new(name).size(15.0).strong().color(theme::INK));
-                                    let size_txt = cur_size
-                                        .map(theme::format_bytes)
-                                        .unwrap_or_else(|| "无法读取大小".to_string());
-                                    ui.label(RichText::new(size_txt).size(12.0).color(theme::INK_MUTED));
+                                    ui.vertical(|ui| {
+                                        let name = Path::new(path)
+                                            .file_name()
+                                            .and_then(|s| s.to_str())
+                                            .unwrap_or(path);
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(name)
+                                                    .size(15.0)
+                                                    .strong()
+                                                    .color(theme::INK),
+                                            )
+                                            .truncate(),
+                                        );
+                                        let size_txt = cur_size
+                                            .map(theme::format_bytes)
+                                            .unwrap_or_else(|| "无法读取大小".to_string());
+                                        ui.label(
+                                            RichText::new(size_txt)
+                                                .size(12.0)
+                                                .color(theme::INK_MUTED),
+                                        );
+                                    });
                                 } else {
-                                    ui.label(
-                                        RichText::new("拖入 .bin 固件文件到窗口，或点击右侧选择")
-                                            .size(14.0)
-                                            .color(theme::INK_MUTED),
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new("拖入 .bin 固件文件到窗口，或点击右侧选择")
+                                                .size(14.0)
+                                                .color(theme::INK_MUTED),
+                                        )
+                                        .truncate(),
                                     );
                                 }
-                            });
-                        },
-                        |ui| {
+                            },
+                        );
+
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             let label = if cur_bin.is_some() {
                                 "更换…"
                             } else {
@@ -108,47 +132,42 @@ impl PackagerApp {
                                     .add_filter("固件二进制", &["bin"])
                                     .pick_file();
                             }
-                        },
-                    );
+                            if has_nearby && ui.button("载入同目录配置").clicked() {
+                                apply_nearby = true;
+                            }
+                        });
+                    });
+
                     if let Some(path) = picked_bin {
                         self.set_bin_path(path.to_string_lossy().into_owned());
+                    } else if apply_nearby {
+                        if let Some(nearby) = self.nearby_config.take() {
+                            self.cfg = nearby.config;
+                            self.notify(NoticeKind::Ok, "已载入同目录 ecat-efw.json");
+                            changed = true;
+                        }
                     }
                 });
 
-            if let Some(nearby) = self.nearby_config.clone() {
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("检测到同目录存在 ecat-efw.json")
-                            .size(12.0)
-                            .color(theme::INK_MUTED),
-                    );
-                    if ui.small_button("加载配置").clicked() {
-                        self.cfg = nearby.config;
-                        self.nearby_config = None;
-                        changed = true;
-                    }
-                    if ui.small_button("忽略").clicked() {
-                        self.nearby_config = None;
-                    }
-                });
-            }
+            ui.add_space(12.0);
 
-            ui.add_space(16.0);
-
-            // 2. Version number + live filename badge
+            // 2. Version number + live filename badge (elastic single row)
             ui.label(RichText::new("2. 版本号").size(13.0).color(theme::INK_MUTED));
             ui.add_space(4.0);
             ui.horizontal(|ui| {
+                let ver_w = (ui.available_width() * 0.25).clamp(118.0, 180.0);
                 let edit = egui::TextEdit::singleline(&mut self.cfg.fw_version)
                     .font(egui::FontId::new(16.0, egui::FontFamily::Monospace))
-                    .desired_width(160.0)
+                    .desired_width(ver_w)
                     .hint_text("1.0.0.0");
                 if ui.add(edit).changed() {
                     changed = true;
                 }
                 if ui
-                    .add(egui::Button::new(RichText::new("+1").strong()).min_size(Vec2::new(42.0, 30.0)))
+                    .add(
+                        egui::Button::new(RichText::new("+1").strong())
+                            .min_size(Vec2::new(42.0, 30.0)),
+                    )
                     .on_hover_text("版本号末位自动 +1")
                     .clicked()
                 {
@@ -166,435 +185,418 @@ impl PackagerApp {
                     };
                     theme::badge(ui, &format!("{}/31 B", bytes), bg, border, fg);
                     if !self.preview.canonical_filename.is_empty() {
-                        ui.label(
-                            RichText::new(&self.preview.canonical_filename)
-                                .monospace()
-                                .size(13.0)
-                                .color(if valid { theme::INK } else { theme::ERR_TEXT }),
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&self.preview.canonical_filename)
+                                    .monospace()
+                                    .size(13.0)
+                                    .color(if valid { theme::INK } else { theme::ERR_TEXT }),
+                            )
+                            .truncate(),
                         );
                     }
                 });
             });
 
-            // SII safety check (only when SII target selected)
+            // Fixed quiet helper row
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut self.overwrite_pack, "覆盖同名文件");
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let out_hint = if self.out_dir_override.is_some() {
+                        "自定义输出目录"
+                    } else {
+                        "默认输出到 .bin 同目录"
+                    };
+                    ui.label(RichText::new(out_hint).size(12.0).color(theme::INK_MUTED));
+                });
+            });
+
+            ui.add_space(12.0);
+
+            // 3. Primary Generate Button (Y position stays permanently locked)
             let is_sii = self.preview.target_id == Some(3);
-            if is_sii {
-                ui.add_space(8.0);
-                theme::banner(
-                    ui,
-                    "当前目标为 SII（EEPROM）：载荷须为偶数字节，且错误内容可能导致从站无法启动。",
-                    theme::WARN_BG,
-                    theme::WARN_BORDER,
-                    theme::WARN_TEXT,
-                );
-                ui.checkbox(&mut self.sii_confirmed, "我已确认本次 SII 文件与目标设备匹配");
-            }
-
-            // Inline preview errors/warnings
-            if !self.preview.errors.is_empty() {
-                ui.add_space(10.0);
-                for err in &self.preview.errors {
-                    theme::banner(ui, err, theme::ERR_BG, theme::ERR_BORDER, theme::ERR_TEXT);
-                }
-            }
-            for warn in &self.preview.warnings {
-                ui.add_space(6.0);
-                theme::banner(ui, warn, theme::WARN_BG, theme::WARN_BORDER, theme::WARN_TEXT);
-            }
-
-            ui.add_space(16.0);
-
-            // 3. Primary Generate Button
             let out_exists = self
                 .preview
                 .resolved_out_path
                 .as_ref()
                 .map(|p| Path::new(p).exists())
                 .unwrap_or(false);
-            if out_exists && !self.overwrite_pack {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("输出位置已存在同名文件")
-                            .size(12.5)
-                            .color(theme::WARN_TEXT),
-                    );
-                    ui.checkbox(&mut self.overwrite_pack, "允许覆盖");
-                });
-                ui.add_space(4.0);
-            }
-
             let can_pack = self.bin_path.is_some()
                 && self.preview.errors.is_empty()
                 && (!is_sii || self.sii_confirmed)
                 && (!out_exists || self.overwrite_pack);
 
-            if theme::primary_button(ui, "生成升级包 (.efw)", can_pack, 42.0).clicked() {
+            if theme::primary_button(ui, "生成升级包 (.efw)", can_pack, 40.0).clicked() {
                 self.do_pack();
             }
 
-            if let Some(err) = &self.pack_error {
-                ui.add_space(10.0);
-                theme::banner(ui, err, theme::ERR_BG, theme::ERR_BORDER, theme::ERR_TEXT);
+            // Reserved fixed-height result slot (never shifts elements below)
+            ui.add_space(10.0);
+            egui::Frame::NONE
+                .fill(theme::BG_SUBTLE)
+                .stroke(Stroke::new(
+                    1.0,
+                    if self.pack_result.is_some() {
+                        theme::OK_BORDER
+                    } else {
+                        theme::BORDER
+                    },
+                ))
+                .corner_radius(CornerRadius::same(10))
+                .inner_margin(Margin::symmetric(14, 6))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.set_height(42.0);
+
+                    if let Some(res) = self.pack_result.clone() {
+                        let slot_w = ui.available_width();
+                        ui.horizontal_centered(|ui| {
+                            theme::copy_pill(
+                                ui,
+                                "pack-foe-name",
+                                &res.foe_filename,
+                                &res.foe_filename,
+                                &mut self.bounce_times,
+                                true,
+                                13.5,
+                            );
+                            if slot_w >= 470.0 {
+                                let short_sha = if res.file_sha256.len() > 10 {
+                                    format!("SHA {}", &res.file_sha256[..10])
+                                } else {
+                                    format!("SHA {}", res.file_sha256)
+                                };
+                                theme::copy_pill(
+                                    ui,
+                                    "pack-sha256",
+                                    &short_sha,
+                                    &res.file_sha256,
+                                    &mut self.bounce_times,
+                                    true,
+                                    11.5,
+                                );
+                            }
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if ui.button("打开目录").clicked() {
+                                    if let Err(e) = theme::reveal_in_folder(&res.out_path) {
+                                        self.notify(NoticeKind::Err, e);
+                                    }
+                                }
+                                if slot_w >= 560.0 {
+                                    ui.label(
+                                        RichText::new(format!("{} B", res.total_size))
+                                            .size(12.0)
+                                            .color(theme::INK_MUTED),
+                                    );
+                                }
+                            });
+                        });
+                    } else {
+                        ui.centered_and_justified(|ui| {
+                            ui.label(
+                                RichText::new("生成后在此显示 FoE 文件名（点击复制）与打开目录入口")
+                                    .size(12.5)
+                                    .color(theme::INK_MUTED),
+                            );
+                        });
+                    }
+                });
+        });
+
+        if changed {
+            self.refresh_preview();
+        }
+    }
+
+    pub(super) fn ui_pack_advanced(&mut self, ui: &mut egui::Ui) {
+        let mut changed = false;
+
+        // Profile selector + two-way add / delete
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("机型模板").size(13.0).color(theme::INK_MUTED));
+            let current_label = self
+                .selected_profile_id
+                .as_ref()
+                .and_then(|id| self.profiles.iter().find(|p| &p.id == id))
+                .map(|p| p.label.as_str())
+                .unwrap_or("选择模板…");
+            egui::ComboBox::from_id_salt("profile_select")
+                .selected_text(current_label)
+                .width(210.0)
+                .show_ui(ui, |ui| {
+                    let items: Vec<(String, String)> = self
+                        .profiles
+                        .iter()
+                        .map(|p| (p.id.clone(), p.label.clone()))
+                        .collect();
+                    for (id, label) in items {
+                        let selected =
+                            self.selected_profile_id.as_deref() == Some(id.as_str());
+                        if ui.selectable_label(selected, label).clicked() {
+                            self.apply_profile(&id);
+                            changed = true;
+                        }
+                    }
+                });
+
+            if let Some(sel_id) = self.selected_profile_id.clone() {
+                if ui.button("×").on_hover_text("删除当前模板").clicked() {
+                    match profiles::delete_profile_in(&self.config_dir, &sel_id) {
+                        Ok(()) => {
+                            self.profiles.retain(|p| p.id != sel_id);
+                            self.selected_profile_id =
+                                self.profiles.first().map(|p| p.id.clone());
+                            self.notify(NoticeKind::Ok, "已删除模板");
+                        }
+                        Err(e) => self.notify(NoticeKind::Err, e),
+                    }
+                }
+            }
+
+            if ui.button("导入 ecat-efw.json").clicked() {
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter("JSON 配置", &["json"])
+                    .pick_file()
+                {
+                    self.import_efw_json_path(&path.to_string_lossy());
+                }
+            }
+            if ui.button("导出 ecat-efw.json").clicked() {
+                if let Some(path) = rfd::FileDialog::new()
+                    .set_file_name("ecat-efw.json")
+                    .add_filter("JSON 配置", &["json"])
+                    .save_file()
+                {
+                    match efw::export_efw_json(&path.to_string_lossy(), &self.cfg, true) {
+                        Ok(saved) => self.notify(NoticeKind::Ok, format!("已导出：{}", saved)),
+                        Err(e) => self.notify(NoticeKind::Err, e),
+                    }
+                }
             }
         });
 
-        // ── Result Card (shown only after successful pack) ──────────────────
-        if let Some(res) = self.pack_result.clone() {
-            ui.add_space(12.0);
-            theme::card_frame().show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                theme::row_space_between(
-                    ui,
-                    |ui| {
-                        ui.label(
-                            RichText::new("已生成升级包")
-                                .size(14.5)
-                                .strong()
-                                .color(theme::OK_TEXT),
-                        );
-                    },
-                    |ui| {
-                        if ui.button("打开所在目录").clicked() {
-                            if let Err(e) = theme::reveal_in_folder(&res.out_path) {
-                                self.pack_error = Some(e);
-                            }
+        ui.horizontal(|ui| {
+            let input_w = (ui.available_width() - 104.0).clamp(140.0, 280.0);
+            ui.add(
+                egui::TextEdit::singleline(&mut self.new_profile_label)
+                    .desired_width(input_w)
+                    .hint_text("输入模板名称并保存…"),
+            );
+            if ui.button("保存为模板").clicked() {
+                let label = self.new_profile_label.trim().to_string();
+                if label.is_empty() {
+                    self.notify(NoticeKind::Warn, "请先填写模板名称");
+                } else {
+                    let profile = SavedProfile {
+                        id: String::new(),
+                        label,
+                        stack_hint: if self.cfg.foe_packet_size > 0 {
+                            "soes".to_string()
+                        } else {
+                            "ssc".to_string()
+                        },
+                        max_size_bytes: self.max_size_bytes.trim().parse::<u64>().ok(),
+                        trusted_public_key_path: None,
+                        config: self.cfg.clone(),
+                    };
+                    match profiles::save_profile_in(&self.config_dir, profile) {
+                        Ok(saved) => {
+                            self.selected_profile_id = Some(saved.id.clone());
+                            self.profiles.push(saved);
+                            self.new_profile_label.clear();
+                            self.notify(NoticeKind::Ok, "模板已保存");
                         }
+                        Err(e) => self.notify(NoticeKind::Err, e),
+                    }
+                }
+            }
+        });
+
+        ui.add_space(10.0);
+
+        // Elastic 50/50 two-column metadata layout (never squishes one column!)
+        let label_w = 96.0;
+        let row_input = |ui: &mut egui::Ui, label: &str, text: &mut String, hint: &str| -> bool {
+            let mut dirty = false;
+            ui.horizontal(|ui| {
+                ui.allocate_ui_with_layout(
+                    Vec2::new(label_w, 26.0),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        ui.label(RichText::new(label).size(13.0).color(theme::INK_MUTED));
                     },
                 );
-                ui.add_space(8.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("FoE 文件名：").size(13.0).color(theme::INK_MUTED));
-                    theme::copy_pill(
-                        ui,
-                        "pack-foe-name",
-                        &res.foe_filename,
-                        &res.foe_filename,
-                        &mut self.bounce_times,
-                        true,
-                        14.0,
+                let w = ui.available_width().max(80.0);
+                if ui
+                    .add(
+                        egui::TextEdit::singleline(text)
+                            .desired_width(w)
+                            .hint_text(hint),
+                    )
+                    .changed()
+                {
+                    dirty = true;
+                }
+            });
+            dirty
+        };
+
+        ui.columns(2, |cols| {
+            cols[0].spacing_mut().item_spacing.y = 8.0;
+            cols[1].spacing_mut().item_spacing.y = 8.0;
+
+            if row_input(&mut cols[0], "项目名", &mut self.cfg.project_name, "SERVO_DRV") {
+                changed = true;
+            }
+            if row_input(&mut cols[1], "目标", &mut self.cfg.target, "MCU / FPGA / SII") {
+                self.sii_confirmed = false;
+                changed = true;
+            }
+
+            if row_input(&mut cols[0], "Project ID", &mut self.cfg.project_id, "0x10010001") {
+                changed = true;
+            }
+            if row_input(&mut cols[1], "Hardware ID", &mut self.cfg.hardware_id, "0x00000001") {
+                changed = true;
+            }
+
+            cols[0].horizontal(|ui| {
+                ui.allocate_ui_with_layout(
+                    Vec2::new(label_w, 26.0),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        ui.label(RichText::new("硬件版本下限").size(13.0).color(theme::INK_MUTED));
+                    },
+                );
+                if ui.add(egui::DragValue::new(&mut self.cfg.hw_ver_min)).changed() {
+                    changed = true;
+                }
+            });
+            cols[1].horizontal(|ui| {
+                ui.allocate_ui_with_layout(
+                    Vec2::new(label_w, 26.0),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        ui.label(RichText::new("硬件版本上限").size(13.0).color(theme::INK_MUTED));
+                    },
+                );
+                if ui.add(egui::DragValue::new(&mut self.cfg.hw_ver_max)).changed() {
+                    changed = true;
+                }
+            });
+
+            if row_input(
+                &mut cols[0],
+                "防回滚下限",
+                &mut self.cfg.min_allow_version,
+                "0 或 1.0.0.0",
+            ) {
+                changed = true;
+            }
+            cols[1].horizontal(|ui| {
+                ui.allocate_ui_with_layout(
+                    Vec2::new(label_w, 26.0),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        ui.label(RichText::new("SOES 包长规避").size(13.0).color(theme::INK_MUTED));
+                    },
+                );
+                if ui
+                    .add(egui::DragValue::new(&mut self.cfg.foe_packet_size).suffix(" B"))
+                    .on_hover_text("填 0 关闭；SOES 常见填 512 或 128")
+                    .changed()
+                {
+                    changed = true;
+                }
+            });
+
+            if row_input(
+                &mut cols[0],
+                "容量上限(可选)",
+                &mut self.max_size_bytes,
+                "字节数，如 262144",
+            ) {
+                changed = true;
+            }
+            if self.preview.target_id == Some(3) {
+                cols[1].horizontal(|ui| {
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(label_w, 26.0),
+                        Layout::left_to_right(Align::Center),
+                        |ui| {
+                            ui.label(RichText::new("SII 安全确认").size(13.0).color(theme::WARN_TEXT));
+                        },
                     );
+                    ui.checkbox(&mut self.sii_confirmed, "已核对目标匹配");
                 });
-                ui.add_space(6.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(
-                        RichText::new(format!(
-                            "总大小 {} · Header CRC {} · Payload CRC {}",
-                            theme::format_bytes(res.total_size),
-                            res.header_crc32,
-                            res.payload_crc32
-                        ))
-                        .size(12.0)
-                        .color(theme::INK_MUTED),
-                    );
-                    let short_sha = if res.file_sha256.len() > 12 {
-                        format!("SHA-256 {}…", &res.file_sha256[..12])
-                    } else {
-                        format!("SHA-256 {}", res.file_sha256)
-                    };
-                    theme::copy_pill(
-                        ui,
-                        "pack-sha256",
-                        &short_sha,
-                        &res.file_sha256,
-                        &mut self.bounce_times,
-                        true,
-                        11.5,
-                    );
-                });
-                if res.signed {
-                    if let Some(kid) = &res.key_id_hex {
-                        ui.add_space(4.0);
-                        ui.label(
-                            RichText::new(format!("Ed25519ph 已签名 · Key ID: {}", kid))
-                                .size(12.0)
-                                .color(theme::ACCENT_HOVER),
-                        );
+            }
+        });
+
+        ui.add_space(10.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label("输出目录");
+            let txt = self
+                .out_dir_override
+                .as_deref()
+                .unwrap_or("默认与输入 .bin 同目录");
+            ui.add(
+                egui::Label::new(RichText::new(txt).size(12.5).color(theme::INK_MUTED)).truncate(),
+            );
+            if ui.button("选择…").clicked() {
+                if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                    self.out_dir_override = Some(dir.to_string_lossy().into_owned());
+                    changed = true;
+                }
+            }
+            if self.out_dir_override.is_some() && ui.button("重置").clicked() {
+                self.out_dir_override = None;
+                changed = true;
+            }
+        });
+
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Ed25519ph 私钥");
+            let txt = self
+                .signing_key_path
+                .as_deref()
+                .unwrap_or("未启用（仅本次内存签名，不持久化）");
+            ui.add(
+                egui::Label::new(RichText::new(txt).size(12.5).color(theme::INK_MUTED)).truncate(),
+            );
+            if ui.button("选择…").clicked() {
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter("密钥文件", &["bin", "hex", "txt", "key"])
+                    .pick_file()
+                {
+                    self.signing_key_path = Some(path.to_string_lossy().into_owned());
+                }
+            }
+            if self.signing_key_path.is_some() && ui.button("清除").clicked() {
+                self.signing_key_path = None;
+                self.public_key_out_path = None;
+            }
+        });
+
+        if self.signing_key_path.is_some() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("同时导出公钥");
+                let txt = self.public_key_out_path.as_deref().unwrap_or("不导出");
+                ui.label(RichText::new(txt).size(12.5).color(theme::INK_MUTED));
+                if ui.button("路径…").clicked() {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .set_file_name("device-trust-key.bin")
+                        .add_filter("公钥文件", &["bin", "pub"])
+                        .save_file()
+                    {
+                        self.public_key_out_path = Some(path.to_string_lossy().into_owned());
                     }
+                }
+                if self.public_key_out_path.is_some() && ui.button("清除").clicked() {
+                    self.public_key_out_path = None;
                 }
             });
         }
-
-        // ── Collapsible Advanced Settings (closed by default) ───────────────
-        ui.add_space(12.0);
-        egui::Frame::NONE
-            .fill(theme::BG_CARD)
-            .stroke(Stroke::new(1.0, theme::BORDER))
-            .corner_radius(CornerRadius::same(12))
-            .inner_margin(Margin::symmetric(18, 12))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                let arrow = if self.show_advanced { "▾" } else { "▸" };
-                let header_text = format!(
-                    "{} 高级设置（项目 / 硬件 / 目标 / 签名 / 模板）",
-                    arrow
-                );
-                if ui
-                    .add(
-                        egui::Button::new(RichText::new(header_text).size(13.0).color(theme::INK_MUTED))
-                            .frame(false),
-                    )
-                    .clicked()
-                {
-                    self.show_advanced = !self.show_advanced;
-                }
-
-                if self.show_advanced {
-                    ui.add_space(10.0);
-                    ui.separator();
-                    ui.add_space(10.0);
-
-                    // Profile selector + two-way add / delete
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new("机型模板").size(13.0).color(theme::INK_MUTED));
-                        let current_label = self
-                            .selected_profile_id
-                            .as_ref()
-                            .and_then(|id| self.profiles.iter().find(|p| &p.id == id))
-                            .map(|p| p.label.as_str())
-                            .unwrap_or("选择模板…");
-                        egui::ComboBox::from_id_salt("profile_select")
-                            .selected_text(current_label)
-                            .width(220.0)
-                            .show_ui(ui, |ui| {
-                                let items: Vec<(String, String)> = self
-                                    .profiles
-                                    .iter()
-                                    .map(|p| (p.id.clone(), p.label.clone()))
-                                    .collect();
-                                for (id, label) in items {
-                                    let selected = self.selected_profile_id.as_deref() == Some(id.as_str());
-                                    if ui.selectable_label(selected, label).clicked() {
-                                        self.apply_profile(&id);
-                                        changed = true;
-                                    }
-                                }
-                            });
-
-                        if let Some(sel_id) = self.selected_profile_id.clone() {
-                            if ui.small_button("×").on_hover_text("删除当前模板").clicked() {
-                                match profiles::delete_profile_in(&self.config_dir, &sel_id) {
-                                    Ok(()) => {
-                                        self.profiles.retain(|p| p.id != sel_id);
-                                        self.selected_profile_id =
-                                            self.profiles.first().map(|p| p.id.clone());
-                                        self.profile_status = Some((true, "已删除模板".to_string()));
-                                    }
-                                    Err(e) => self.profile_status = Some((false, e)),
-                                }
-                            }
-                        }
-
-                        if ui.button("导入 ecat-efw.json").clicked() {
-                            if let Some(path) = rfd::FileDialog::new()
-                                .add_filter("JSON 配置", &["json"])
-                                .pick_file()
-                            {
-                                self.import_efw_json_path(&path.to_string_lossy());
-                            }
-                        }
-                        if ui.button("导出 ecat-efw.json").clicked() {
-                            if let Some(path) = rfd::FileDialog::new()
-                                .set_file_name("ecat-efw.json")
-                                .add_filter("JSON 配置", &["json"])
-                                .save_file()
-                            {
-                                match efw::export_efw_json(&path.to_string_lossy(), &self.cfg, true) {
-                                    Ok(saved) => {
-                                        self.profile_status = Some((true, format!("已导出：{}", saved)));
-                                    }
-                                    Err(e) => self.profile_status = Some((false, e)),
-                                }
-                            }
-                        }
-                    });
-
-                    ui.horizontal(|ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.new_profile_label)
-                                .desired_width(220.0)
-                                .hint_text("输入模板名称并保存…"),
-                        );
-                        if ui.button("保存为模板").clicked() {
-                            let label = self.new_profile_label.trim().to_string();
-                            if label.is_empty() {
-                                self.profile_status = Some((false, "请先填写模板名称".to_string()));
-                            } else {
-                                let profile = SavedProfile {
-                                    id: String::new(),
-                                    label,
-                                    stack_hint: if self.cfg.foe_packet_size > 0 {
-                                        "soes".to_string()
-                                    } else {
-                                        "ssc".to_string()
-                                    },
-                                    max_size_bytes: self.max_size_bytes.trim().parse::<u64>().ok(),
-                                    trusted_public_key_path: None,
-                                    config: self.cfg.clone(),
-                                };
-                                match profiles::save_profile_in(&self.config_dir, profile) {
-                                    Ok(saved) => {
-                                        self.selected_profile_id = Some(saved.id.clone());
-                                        self.profiles.push(saved);
-                                        self.new_profile_label.clear();
-                                        self.profile_status = Some((true, "模板已保存".to_string()));
-                                    }
-                                    Err(e) => self.profile_status = Some((false, e)),
-                                }
-                            }
-                        }
-                    });
-
-                    if let Some((ok, msg)) = &self.profile_status {
-                        ui.label(
-                            RichText::new(msg)
-                                .size(12.0)
-                                .color(if *ok { theme::OK_TEXT } else { theme::ERR_TEXT }),
-                        );
-                    }
-
-                    ui.add_space(10.0);
-
-                    // Metadata grid
-                    egui::Grid::new("pack_adv_grid")
-                        .num_columns(4)
-                        .spacing([14.0, 8.0])
-                        .show(ui, |ui| {
-                            ui.label("项目名");
-                            if ui
-                                .add(egui::TextEdit::singleline(&mut self.cfg.project_name).desired_width(150.0))
-                                .changed()
-                            {
-                                changed = true;
-                            }
-                            ui.label("目标");
-                            if ui
-                                .add(egui::TextEdit::singleline(&mut self.cfg.target).desired_width(150.0).hint_text("MCU / FPGA / SII"))
-                                .changed()
-                            {
-                                self.sii_confirmed = false;
-                                changed = true;
-                            }
-                            ui.end_row();
-
-                            ui.label("Project ID");
-                            if ui
-                                .add(egui::TextEdit::singleline(&mut self.cfg.project_id).desired_width(150.0))
-                                .changed()
-                            {
-                                changed = true;
-                            }
-                            ui.label("Hardware ID");
-                            if ui
-                                .add(egui::TextEdit::singleline(&mut self.cfg.hardware_id).desired_width(150.0))
-                                .changed()
-                            {
-                                changed = true;
-                            }
-                            ui.end_row();
-
-                            ui.label("硬件版本下限");
-                            if ui.add(egui::DragValue::new(&mut self.cfg.hw_ver_min)).changed() {
-                                changed = true;
-                            }
-                            ui.label("硬件版本上限");
-                            if ui.add(egui::DragValue::new(&mut self.cfg.hw_ver_max)).changed() {
-                                changed = true;
-                            }
-                            ui.end_row();
-
-                            ui.label("防回滚下限");
-                            if ui
-                                .add(egui::TextEdit::singleline(&mut self.cfg.min_allow_version).desired_width(150.0))
-                                .changed()
-                            {
-                                changed = true;
-                            }
-                            ui.label("SOES 包长规避");
-                            if ui
-                                .add(egui::DragValue::new(&mut self.cfg.foe_packet_size).suffix(" B"))
-                                .on_hover_text("填 0 关闭；SOES 常见填 512 或 128")
-                                .changed()
-                            {
-                                changed = true;
-                            }
-                            ui.end_row();
-
-                            ui.label("容量上限(可选)");
-                            if ui
-                                .add(egui::TextEdit::singleline(&mut self.max_size_bytes).desired_width(150.0).hint_text("字节数，如 262144"))
-                                .changed()
-                            {
-                                changed = true;
-                            }
-                            ui.label("");
-                            ui.label("");
-                            ui.end_row();
-                        });
-
-                    ui.add_space(10.0);
-                    ui.horizontal(|ui| {
-                        ui.label("输出目录");
-                        let txt = self
-                            .out_dir_override
-                            .as_deref()
-                            .unwrap_or("默认与输入 .bin 同目录");
-                        ui.label(RichText::new(txt).size(12.5).color(theme::INK_MUTED));
-                        if ui.small_button("选择…").clicked() {
-                            if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                                self.out_dir_override = Some(dir.to_string_lossy().into_owned());
-                                changed = true;
-                            }
-                        }
-                        if self.out_dir_override.is_some() && ui.small_button("重置").clicked() {
-                            self.out_dir_override = None;
-                            changed = true;
-                        }
-                    });
-
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        ui.label("Ed25519ph 私钥");
-                        let txt = self
-                            .signing_key_path
-                            .as_deref()
-                            .unwrap_or("未启用（仅本次内存签名，不持久化）");
-                        ui.label(RichText::new(txt).size(12.5).color(theme::INK_MUTED));
-                        if ui.small_button("选择…").clicked() {
-                            if let Some(path) = rfd::FileDialog::new()
-                                .add_filter("密钥文件", &["bin", "hex", "txt", "key"])
-                                .pick_file()
-                            {
-                                self.signing_key_path = Some(path.to_string_lossy().into_owned());
-                            }
-                        }
-                        if self.signing_key_path.is_some() && ui.small_button("清除").clicked() {
-                            self.signing_key_path = None;
-                            self.public_key_out_path = None;
-                        }
-                    });
-
-                    if self.signing_key_path.is_some() {
-                        ui.horizontal(|ui| {
-                            ui.label("同时导出公钥");
-                            let txt = self.public_key_out_path.as_deref().unwrap_or("不导出");
-                            ui.label(RichText::new(txt).size(12.5).color(theme::INK_MUTED));
-                            if ui.small_button("路径…").clicked() {
-                                if let Some(path) = rfd::FileDialog::new()
-                                    .set_file_name("device-trust-key.bin")
-                                    .add_filter("公钥文件", &["bin", "pub"])
-                                    .save_file()
-                                {
-                                    self.public_key_out_path =
-                                        Some(path.to_string_lossy().into_owned());
-                                }
-                            }
-                            if self.public_key_out_path.is_some() && ui.small_button("清除").clicked() {
-                                self.public_key_out_path = None;
-                            }
-                        });
-                    }
-                }
-            });
 
         if changed {
             self.refresh_preview();
@@ -629,12 +631,13 @@ impl PackagerApp {
         };
         match efw::pack_efw(&req) {
             Ok(res) => {
+                let name = res.foe_filename.clone();
                 self.pack_result = Some(res);
-                self.pack_error = None;
+                self.notify(NoticeKind::Ok, format!("已生成升级包：{}", name));
                 self.refresh_preview();
             }
             Err(e) => {
-                self.pack_error = Some(e);
+                self.notify(NoticeKind::Err, e);
             }
         }
     }

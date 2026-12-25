@@ -6,6 +6,7 @@ mod theme;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use eframe::egui::{self, Align, Color32, CornerRadius, Layout, Margin, RichText, Stroke};
 
@@ -17,26 +18,37 @@ use embed_ldr_packager_lib::types::{
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Tab {
-    Pack,
-    Inspect,
-    Merge,
-    Esi,
+pub enum NoticeKind {
+    Ok,
+    Warn,
+    Err,
+}
+
+#[derive(Debug, Clone)]
+pub struct Notice {
+    pub kind: NoticeKind,
+    pub message: String,
+    pub expires_at: Option<f64>,
 }
 
 pub struct PackagerApp {
-    pub tab: Tab,
     pub config_dir: PathBuf,
     pub bounce_times: HashMap<String, f64>,
-    pub icon_texture: Option<egui::TextureHandle>,
+    pub notice: Option<Notice>,
+    pub last_time: f64,
+
+    // Collapsible single-page sections (all closed by default for ultra-clean launch)
+    pub show_advanced: bool,
+    pub show_inspect: bool,
+    pub show_merge: bool,
+    pub show_esi: bool,
 
     // Profiles
     pub profiles: Vec<SavedProfile>,
     pub selected_profile_id: Option<String>,
     pub new_profile_label: String,
-    pub profile_status: Option<(bool, String)>,
 
-    // Pack tab
+    // Pack section
     pub bin_path: Option<String>,
     pub nearby_config: Option<NearbyConfig>,
     pub cfg: ProfileConfig,
@@ -44,30 +56,26 @@ pub struct PackagerApp {
     pub out_dir_override: Option<String>,
     pub overwrite_pack: bool,
     pub sii_confirmed: bool,
-    pub show_advanced: bool,
     pub signing_key_path: Option<String>,
     pub public_key_out_path: Option<String>,
     pub preview: PackPreviewResult,
     pub pack_result: Option<PackResult>,
-    pub pack_error: Option<String>,
 
-    // Inspect tab
+    // Inspect section
     pub inspect_efw_path: Option<String>,
     pub inspect_pubkey_path: Option<String>,
     pub inspect_check_profile: bool,
     pub inspect_result: Option<InspectResult>,
-    pub inspect_error: Option<String>,
     pub unpack_result: Option<UnpackResult>,
 
-    // Merge tab
+    // Merge section
     pub merge_cfg: MergeConfig,
     pub merge_overwrite: bool,
     pub merge_show_advanced: bool,
     pub merge_next_id: u64,
     pub merge_analysis: Option<MergeAnalysis>,
-    pub merge_status: Option<(bool, String)>,
 
-    // ESI tab
+    // ESI section
     pub esi_path: Option<String>,
     pub esi_devices: Vec<EsiDeviceSummary>,
     pub esi_selected_index: usize,
@@ -78,18 +86,11 @@ pub struct PackagerApp {
     pub esi_ignore_serial: bool,
     pub esi_semantic_compare: bool,
     pub esi_result: Option<EsiConvertResult>,
-    pub esi_error: Option<String>,
 }
 
 impl PackagerApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, config_dir: PathBuf, icon_rgba: Option<(Vec<u8>, u32, u32)>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, config_dir: PathBuf) -> Self {
         theme::apply_theme(&cc.egui_ctx);
-
-        let icon_texture = icon_rgba.map(|(rgba, w, h)| {
-            let color_image = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
-            cc.egui_ctx
-                .load_texture("app_icon", color_image, egui::TextureOptions::LINEAR)
-        });
 
         let profiles_list = profiles::list_profiles_in(&config_dir)
             .unwrap_or_else(|_| vec![profiles::default_starter_profile()]);
@@ -99,15 +100,19 @@ impl PackagerApp {
             .unwrap_or_else(profiles::default_starter_profile);
 
         let mut app = Self {
-            tab: Tab::Pack,
             config_dir,
             bounce_times: HashMap::new(),
-            icon_texture,
+            notice: None,
+            last_time: 0.0,
+
+            show_advanced: false,
+            show_inspect: false,
+            show_merge: false,
+            show_esi: false,
 
             selected_profile_id: Some(first.id.clone()),
             profiles: profiles_list,
             new_profile_label: String::new(),
-            profile_status: None,
 
             bin_path: None,
             nearby_config: None,
@@ -119,7 +124,6 @@ impl PackagerApp {
             out_dir_override: None,
             overwrite_pack: false,
             sii_confirmed: false,
-            show_advanced: false,
             signing_key_path: None,
             public_key_out_path: None,
             preview: PackPreviewResult {
@@ -138,13 +142,11 @@ impl PackagerApp {
                 warnings: Vec::new(),
             },
             pack_result: None,
-            pack_error: None,
 
             inspect_efw_path: None,
             inspect_pubkey_path: None,
             inspect_check_profile: false,
             inspect_result: None,
-            inspect_error: None,
             unpack_result: None,
 
             merge_cfg: MergeConfig {
@@ -161,7 +163,6 @@ impl PackagerApp {
             merge_show_advanced: false,
             merge_next_id: 1,
             merge_analysis: None,
-            merge_status: None,
 
             esi_path: None,
             esi_devices: Vec::new(),
@@ -173,11 +174,24 @@ impl PackagerApp {
             esi_ignore_serial: false,
             esi_semantic_compare: false,
             esi_result: None,
-            esi_error: None,
         };
 
         app.refresh_preview();
         app
+    }
+
+    /// Show a temporary notice inside the fixed-height bottom status bar (zero layout shift).
+    pub fn notify(&mut self, kind: NoticeKind, message: impl Into<String>) {
+        let expires_at = match kind {
+            NoticeKind::Ok => Some(self.last_time + 4.0),
+            NoticeKind::Warn => Some(self.last_time + 6.0),
+            NoticeKind::Err => None,
+        };
+        self.notice = Some(Notice {
+            kind,
+            message: message.into(),
+            expires_at,
+        });
     }
 
     pub fn next_merge_id(&mut self, prefix: &str) -> String {
@@ -225,38 +239,34 @@ impl PackagerApp {
 
             match ext.as_str() {
                 "efw" => {
-                    self.tab = Tab::Inspect;
+                    self.show_inspect = true;
                     self.set_inspect_efw(path_str);
                 }
                 "xml" => {
-                    self.tab = Tab::Esi;
+                    self.show_esi = true;
                     self.set_esi_path(path_str);
                 }
                 "hex" => {
-                    self.tab = Tab::Merge;
+                    self.show_merge = true;
                     self.add_merge_segment(path_str, String::new());
                 }
-                "bin" => match self.tab {
-                    Tab::Merge => {
-                        self.add_merge_segment(path_str, "0x08000000".to_string());
-                    }
-                    Tab::Esi => {
-                        self.esi_compare_bin = Some(path_str);
-                    }
-                    _ => {
-                        self.tab = Tab::Pack;
-                        self.set_bin_path(path_str);
-                    }
-                },
-                "json" => match self.tab {
-                    Tab::Merge => {
+                "bin" => {
+                    self.set_bin_path(path_str);
+                }
+                "json" => {
+                    // Auto-detect ecat-merge.json vs ecat-efw.json by JSON shape
+                    let is_merge = std::fs::read_to_string(&path_str)
+                        .ok()
+                        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+                        .map(|v| v.get("segments").is_some() || v.get("words").is_some())
+                        .unwrap_or(false);
+                    if is_merge {
+                        self.show_merge = true;
                         self.import_merge_json_path(&path_str);
-                    }
-                    _ => {
-                        self.tab = Tab::Pack;
+                    } else {
                         self.import_efw_json_path(&path_str);
                     }
-                },
+                }
                 _ => {}
             }
         }
@@ -265,8 +275,8 @@ impl PackagerApp {
     pub fn set_bin_path(&mut self, path: String) {
         self.nearby_config = efw::detect_nearby_efw_json(&path).ok().flatten();
         self.bin_path = Some(path);
-        self.pack_error = None;
         self.pack_result = None;
+        self.notice = None;
         self.refresh_preview();
     }
 
@@ -275,11 +285,11 @@ impl PackagerApp {
             Ok(cfg) => {
                 self.cfg = cfg;
                 self.nearby_config = None;
-                self.profile_status = Some((true, format!("已导入：{}", path)));
+                self.notify(NoticeKind::Ok, format!("已导入配置：{}", path));
                 self.refresh_preview();
             }
             Err(e) => {
-                self.pack_error = Some(e);
+                self.notify(NoticeKind::Err, e);
             }
         }
     }
@@ -289,7 +299,6 @@ impl PackagerApp {
             self.selected_profile_id = Some(p.id);
             self.cfg = p.config;
             self.max_size_bytes = p.max_size_bytes.map(|v| v.to_string()).unwrap_or_default();
-            self.profile_status = None;
             self.sii_confirmed = false;
             self.refresh_preview();
         }
@@ -345,11 +354,11 @@ impl PackagerApp {
         match efw::inspect_efw(&path, self.inspect_pubkey_path.as_deref(), profile) {
             Ok(res) => {
                 self.inspect_result = Some(res);
-                self.inspect_error = None;
+                self.notice = None;
             }
             Err(e) => {
                 self.inspect_result = None;
-                self.inspect_error = Some(e);
+                self.notify(NoticeKind::Err, e);
             }
         }
     }
@@ -367,7 +376,7 @@ impl PackagerApp {
             Ok(analysis) => self.merge_analysis = Some(analysis),
             Err(e) => {
                 self.merge_analysis = None;
-                self.merge_status = Some((false, e));
+                self.notify(NoticeKind::Err, e);
             }
         }
     }
@@ -376,10 +385,10 @@ impl PackagerApp {
         match embed_ldr_packager_lib::core::merge::import_merge_json(path) {
             Ok(cfg) => {
                 self.merge_cfg = cfg;
-                self.merge_status = Some((true, format!("已导入：{}", path)));
+                self.notify(NoticeKind::Ok, format!("已导入合并配置：{}", path));
                 self.refresh_merge_analysis();
             }
-            Err(e) => self.merge_status = Some((false, e)),
+            Err(e) => self.notify(NoticeKind::Err, e),
         }
     }
 
@@ -390,115 +399,308 @@ impl PackagerApp {
                 self.esi_devices = devices;
                 self.esi_selected_index = 0;
                 self.esi_result = None;
-                self.esi_error = None;
+                self.notice = None;
             }
             Err(e) => {
                 self.esi_path = Some(path);
                 self.esi_devices.clear();
-                self.esi_error = Some(e);
+                self.notify(NoticeKind::Err, e);
             }
         }
+    }
+
+    fn ambient_status(&self) -> Option<(NoticeKind, String)> {
+        if let Some(err) = self.preview.errors.first() {
+            return Some((NoticeKind::Err, err.clone()));
+        }
+        if self.preview.target_id == Some(3) && !self.sii_confirmed {
+            return Some((
+                NoticeKind::Warn,
+                "当前目标为 SII（EEPROM）：请在高级设置中确认匹配后生成".to_string(),
+            ));
+        }
+        if let Some(a) = &self.merge_analysis {
+            if let Some(ov) = a.overlaps.first() {
+                return Some((NoticeKind::Err, ov.message.clone()));
+            }
+            if let Some(oob) = a.out_of_bounds.first() {
+                return Some((NoticeKind::Err, oob.clone()));
+            }
+            if let Some(err) = a.errors.first() {
+                return Some((NoticeKind::Err, err.clone()));
+            }
+        }
+        if let Some(warn) = self.preview.warnings.first() {
+            return Some((NoticeKind::Warn, warn.clone()));
+        }
+        let out_exists = self
+            .preview
+            .resolved_out_path
+            .as_ref()
+            .map(|p| std::path::Path::new(p).exists())
+            .unwrap_or(false);
+        if out_exists && !self.overwrite_pack {
+            return Some((
+                NoticeKind::Warn,
+                "输出位置已存在同名文件，请勾选“覆盖同名文件”后再生成".to_string(),
+            ));
+        }
+        None
+    }
+
+    fn section_card(
+        ui: &mut egui::Ui,
+        open: &mut bool,
+        title: &str,
+        summary: Option<&str>,
+        content: impl FnOnce(&mut egui::Ui),
+    ) {
+        egui::Frame::NONE
+            .fill(theme::BG_CARD)
+            .stroke(Stroke::new(1.0, theme::BORDER))
+            .corner_radius(CornerRadius::same(12))
+            .inner_margin(Margin::symmetric(16, 7))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let arrow = if *open { "▾" } else { "▸" };
+                ui.horizontal(|ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new(format!("{}  {}", arrow, title))
+                                    .size(13.5)
+                                    .color(if *open { theme::INK } else { theme::INK_MUTED }),
+                            )
+                            .frame(false),
+                        )
+                        .clicked()
+                    {
+                        *open = !*open;
+                    }
+                    if let Some(s) = summary {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(s).size(12.0).color(theme::INK_MUTED),
+                                )
+                                .truncate(),
+                            );
+                        });
+                    }
+                });
+                if *open {
+                    ui.add_space(8.0);
+                    ui.separator();
+                    ui.add_space(10.0);
+                    content(ui);
+                }
+            });
     }
 }
 
 impl eframe::App for PackagerApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.last_time = ctx.input(|i| i.time);
+
+        // Expire transient notices automatically without touching layout height
+        if let Some(exp) = self.notice.as_ref().and_then(|n| n.expires_at) {
+            if self.last_time >= exp {
+                self.notice = None;
+            } else {
+                let remain = (exp - self.last_time).max(0.05);
+                ctx.request_repaint_after(Duration::from_secs_f64(remain));
+            }
+        }
+
         self.handle_dropped_files(&ctx);
 
-        // Top navigation bar
-        egui::Panel::top("top_bar")
+        // Fixed-height bottom status bar: ALL transient notices & validation hints live here
+        // so the single page never jumps or reflows by even a single pixel.
+        egui::Panel::bottom("status_bar")
+            .exact_size(36.0)
             .frame(
                 egui::Frame::NONE
                     .fill(theme::BG_CARD)
                     .stroke(Stroke::new(1.0, theme::BORDER))
-                    .inner_margin(Margin::symmetric(20, 12)),
+                    .inner_margin(Margin::symmetric(20, 0)),
             )
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    if let Some(tex) = &self.icon_texture {
-                        ui.add(
-                            egui::Image::new(tex)
-                                .fit_to_exact_size(egui::vec2(26.0, 26.0))
-                                .corner_radius(CornerRadius::same(6)),
-                        );
-                        ui.add_space(4.0);
-                    }
-                    ui.label(
-                        RichText::new("embed-ldr")
-                            .size(16.0)
-                            .strong()
-                            .color(theme::INK),
-                    );
-                    ui.label(
-                        RichText::new("升级包工具")
-                            .size(14.0)
-                            .color(theme::INK_MUTED),
-                    );
+                ui.horizontal_centered(|ui| {
+                    let active_transient =
+                        self.notice.as_ref().map(|n| (n.kind, n.message.clone(), true));
+                    let display = active_transient
+                        .or_else(|| self.ambient_status().map(|(k, m)| (k, m, false)));
 
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        let tabs = [
-                            (Tab::Esi, "ESI"),
-                            (Tab::Merge, "合包"),
-                            (Tab::Inspect, "查验"),
-                            (Tab::Pack, "生成"),
-                        ];
-                        for (t, label) in tabs {
-                            let active = self.tab == t;
-                            let btn = egui::Button::new(
-                                RichText::new(label)
-                                    .size(13.5)
-                                    .color(if active {
-                                        Color32::WHITE
-                                    } else {
-                                        theme::INK_MUTED
-                                    }),
-                            )
-                            .fill(if active {
-                                theme::ACCENT
-                            } else {
-                                Color32::TRANSPARENT
-                            })
-                            .stroke(Stroke::NONE)
-                            .corner_radius(CornerRadius::same(7))
-                            .min_size(egui::vec2(56.0, 28.0));
-                            if ui.add(btn).clicked() {
-                                self.tab = t;
-                                if t == Tab::Inspect && self.inspect_efw_path.is_some() {
-                                    self.run_inspect();
-                                } else if t == Tab::Merge {
-                                    self.refresh_merge_analysis();
-                                }
+                    match display {
+                        Some((kind, msg, dismissible)) => {
+                            let color = match kind {
+                                NoticeKind::Ok => theme::OK_TEXT,
+                                NoticeKind::Warn => theme::WARN_TEXT,
+                                NoticeKind::Err => theme::ERR_TEXT,
+                            };
+                            let (dot, _) = ui
+                                .allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+                            ui.painter().circle_filled(dot.center(), 3.5, color);
+                            let resp = ui.add(
+                                egui::Label::new(RichText::new(&msg).size(12.5).color(color))
+                                    .truncate(),
+                            );
+                            resp.on_hover_text(&msg);
+                            if dismissible {
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                RichText::new("×")
+                                                    .size(14.0)
+                                                    .color(theme::INK_MUTED),
+                                            )
+                                            .frame(false),
+                                        )
+                                        .on_hover_text("关闭提示")
+                                        .clicked()
+                                    {
+                                        self.notice = None;
+                                    }
+                                });
                             }
                         }
-                    });
+                        None => {
+                            ui.label(
+                                RichText::new("就绪 · 拖入 .bin / .efw / .hex / .xml 可自动识别")
+                                    .size(12.0)
+                                    .color(theme::INK_MUTED),
+                            );
+                        }
+                    }
                 });
             });
 
-        // Subtle drag overlay when hovering files over window
-        let hovering_file = ctx.input(|i| !i.raw.hovered_files.is_empty());
-
+        // Elastic single-page content (centered max-width 860px, smoothly flexes down to min width)
+        let pad_x = ((ctx.content_rect().width() - 560.0) * 0.04).clamp(14.0, 28.0) as i8;
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::NONE
                     .fill(theme::BG_CANVAS)
-                    .inner_margin(Margin::symmetric(24, 20)),
+                    .inner_margin(Margin::symmetric(pad_x, 12)),
             )
             .show(ui, |ui| {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        match self.tab {
-                            Tab::Pack => self.ui_pack_tab(ui),
-                            Tab::Inspect => self.ui_inspect_tab(ui),
-                            Tab::Merge => self.ui_merge_tab(ui),
-                            Tab::Esi => self.ui_esi_tab(ui),
-                        }
+                        let avail_w = ui.available_width();
+                        let max_w = 860.0_f32;
+                        let content_w = avail_w.min(max_w);
+                        let side_gap = ((avail_w - content_w) * 0.5).max(0.0);
+
+                        ui.horizontal(|ui| {
+                            if side_gap > 0.0 {
+                                ui.add_space(side_gap);
+                            }
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(content_w, ui.available_height()),
+                                Layout::top_down(Align::Min),
+                                |ui| {
+                                    ui.set_width(content_w);
+
+                                    // 1. Always-visible primary Pack card
+                                    self.ui_pack_primary(ui);
+
+                                    ui.add_space(8.0);
+
+                                    // 2. Collapsible Advanced settings
+                                    let mut open_adv = self.show_advanced;
+                                    let adv_summary = format!(
+                                        "{} · {}",
+                                        self.cfg.project_name, self.cfg.target
+                                    );
+                                    Self::section_card(
+                                        ui,
+                                        &mut open_adv,
+                                        "高级设置",
+                                        Some(&adv_summary),
+                                        |ui| self.ui_pack_advanced(ui),
+                                    );
+                                    self.show_advanced = open_adv;
+
+                                    ui.add_space(6.0);
+
+                                    // 3. Collapsible Inspect / Unpack (.efw)
+                                    let mut open_ins = self.show_inspect;
+                                    let ins_summary = self
+                                        .inspect_efw_path
+                                        .as_deref()
+                                        .and_then(|p| {
+                                            std::path::Path::new(p)
+                                                .file_name()
+                                                .and_then(|s| s.to_str())
+                                        })
+                                        .unwrap_or("核验 CRC / 签名 / 解包 .bin")
+                                        .to_string();
+                                    Self::section_card(
+                                        ui,
+                                        &mut open_ins,
+                                        "查验 / 解包 (.efw)",
+                                        Some(&ins_summary),
+                                        |ui| self.ui_inspect_body(ui),
+                                    );
+                                    self.show_inspect = open_ins;
+
+                                    ui.add_space(6.0);
+
+                                    // 4. Collapsible Merge (.bin / .hex)
+                                    let mut open_mrg = self.show_merge;
+                                    let mrg_summary = if self.merge_cfg.segments.is_empty()
+                                        && self.merge_cfg.words.is_empty()
+                                    {
+                                        "多段合并导出 .hex / .bin".to_string()
+                                    } else {
+                                        format!(
+                                            "{} 段 · {} 字",
+                                            self.merge_cfg.segments.len(),
+                                            self.merge_cfg.words.len()
+                                        )
+                                    };
+                                    Self::section_card(
+                                        ui,
+                                        &mut open_mrg,
+                                        "产线合包 (.bin / .hex)",
+                                        Some(&mrg_summary),
+                                        |ui| self.ui_merge_body(ui),
+                                    );
+                                    self.show_merge = open_mrg;
+
+                                    ui.add_space(6.0);
+
+                                    // 5. Collapsible ESI -> SII (.xml)
+                                    let mut open_esi = self.show_esi;
+                                    let esi_summary = self
+                                        .esi_path
+                                        .as_deref()
+                                        .and_then(|p| {
+                                            std::path::Path::new(p)
+                                                .file_name()
+                                                .and_then(|s| s.to_str())
+                                        })
+                                        .unwrap_or("转换 sii.bin / C 头文件 / 对拍")
+                                        .to_string();
+                                    Self::section_card(
+                                        ui,
+                                        &mut open_esi,
+                                        "ESI 转 SII (.xml)",
+                                        Some(&esi_summary),
+                                        |ui| self.ui_esi_body(ui),
+                                    );
+                                    self.show_esi = open_esi;
+                                },
+                            );
+                        });
                     });
             });
 
+        // Subtle drag overlay when hovering files over window
+        let hovering_file = ctx.input(|i| !i.raw.hovered_files.is_empty());
         if hovering_file {
             let screen = ctx.content_rect();
             let painter = ctx.layer_painter(egui::LayerId::new(
@@ -516,17 +718,11 @@ impl eframe::App for PackagerApp {
                 Stroke::new(2.0, theme::ACCENT),
                 egui::StrokeKind::Inside,
             );
-            let hint = match self.tab {
-                Tab::Pack => "松开载入 .bin 固件（或 .efw 自动查验）",
-                Tab::Inspect => "松开查验 .efw 升级包",
-                Tab::Merge => "松开添加 .bin / .hex 镜像段",
-                Tab::Esi => "松开载入 ESI .xml 或对比 .bin",
-            };
             painter.text(
                 screen.center(),
                 egui::Align2::CENTER_CENTER,
-                hint,
-                egui::FontId::new(18.0, egui::FontFamily::Proportional),
+                "松开载入：.bin 打包 / .efw 查验 / .hex 合包 / .xml 转 SII",
+                egui::FontId::new(17.0, egui::FontFamily::Proportional),
                 theme::ACCENT_HOVER,
             );
         }
