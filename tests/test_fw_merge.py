@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Unit and CLI tests for tools/fw_merge.py and `efw_pack.py merge`."""
 
+from __future__ import annotations
+
 import json
 import os
 import pathlib

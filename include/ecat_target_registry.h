@@ -19,6 +19,11 @@
 #include <stdbool.h>
 #include "ecat_foe_target.h"
 #include "ecat_foe_target_async.h"
+#if defined(ECAT_FOE_CONFIG_HEADER) && !defined(ECAT_FOE_CONFIG_SELECTING)
+#define ECAT_FOE_CONFIG_SELECTING
+#include ECAT_FOE_CONFIG_HEADER
+#undef ECAT_FOE_CONFIG_SELECTING
+#endif
 
 #ifdef __cplusplus
 extern "C" {

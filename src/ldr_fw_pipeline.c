@@ -402,6 +402,16 @@ static int pipe_on_data(
             return 0;
         }
 
+        /* 关键防变砖守卫: 头部与超收同块到达时，必须在 init()/invalidate() 前拒绝并清理验签器 */
+        if (remaining > (size_t)pipe->meta.payload_size) {
+            abort_verifier_once(pipe);
+            pipe->last_error = LDR_FW_PIPE_ERR_OVER_RECEIVE;
+            if (out_err != NULL) {
+                *out_err = ECAT_TRANSFER_ERR_BOUNDARY_EXCEEDED;
+            }
+            return -1;
+        }
+
         if (target->driver.io.init(target->user_ctx) != 0) {
             abort_verifier_once(pipe);
             pipe->last_error = LDR_FW_PIPE_ERR_DRIVER_INIT;
@@ -907,6 +917,13 @@ static ecat_upgrade_async_result_t pipe_async_drive(ldr_fw_pipeline_t *pipe)
             }
             if (hrc == 0) {
                 return ECAT_UPGRADE_ASYNC_COMPLETE;
+            }
+
+            /* 关键防变砖守卫: 头部与超收同块到达时，必须在异步 INIT/INVALIDATE 前拒绝并清理验签器 */
+            if (pipe->async_chunk_rem > (size_t)pipe->meta.payload_size) {
+                pipe->last_error = LDR_FW_PIPE_ERR_OVER_RECEIVE;
+                abort_driver_once(pipe);
+                return ECAT_UPGRADE_ASYNC_FAILED;
             }
 
             (void)memset(&pipe->async_op, 0, sizeof(pipe->async_op));

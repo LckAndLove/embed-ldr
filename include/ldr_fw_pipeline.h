@@ -66,7 +66,11 @@ typedef enum {
     LDR_FW_ASYNC_PHASE_FINALIZE
 } ldr_fw_async_phase_t;
 
-/* 中性流式数字签名校验器接口 (如 Ed25519ph / ECDSA / HMAC) */
+/* 中性流式数字签名校验器接口 (如 Ed25519ph / ECDSA / HMAC)
+ * @note 本流水线保持格式中立，update() 仅馈送有效负载字节流 (不耦合特定容器头布局)；
+ *       如需完整 EFW v2 Ed25519ph (ECAT-EFW-SIG-V2\0 || header[0..79] || readback_payload) 验签，
+ *       请使用 ecat_foe_core / ecat_foe_core_async。
+ */
 typedef struct {
     int (*begin)(
         const uint8_t *key_id,

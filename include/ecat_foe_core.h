@@ -17,12 +17,16 @@
 #include <stdbool.h>
 #include "ecat_foe_efw.h"
 #include "ecat_upgrade_request.h"
-#include "ecat_target_registry.h"
 #ifdef ECAT_FOE_CONFIG_HEADER
+#if !defined(ECAT_FOE_CONFIG_SELECTING)
+#define ECAT_FOE_CONFIG_SELECTING
 #include ECAT_FOE_CONFIG_HEADER
+#undef ECAT_FOE_CONFIG_SELECTING
+#endif
 #else
 #include "ecat_foe_conf_template.h"
 #endif
+#include "ecat_target_registry.h"
 
 #ifdef __cplusplus
 extern "C" {

@@ -75,7 +75,7 @@ MONOCYPHER_DIR ?=
 PDF_SOURCES_DIR ?= $(HOME)/ecat-sources
 PDF_FILE ?= $(PDF_SOURCES_DIR)/00001909A.pdf
 
-.PHONY: all build clean test test-asan test-soes test-monocypher test-examples test-ssc-async test-target-async test-core-async test-sentinels vectors check-quotes check-pdf-quotes gen-pdf-table
+.PHONY: all build clean test test-asan test-soes test-bootloader test-monocypher test-examples test-ssc-async test-target-async test-core-async test-sentinels vectors check-quotes check-pdf-quotes gen-pdf-table
 
 all: test
 
@@ -96,6 +96,7 @@ build:
 build-upgrade:
 	@case "$(ENABLE_FILE)" in 0|1) ;; *) echo "Invalid ENABLE_FILE"; exit 1 ;; esac
 	@case "$(ENABLE_EFW_PLUGIN)" in 0|1) ;; *) echo "Invalid ENABLE_EFW_PLUGIN"; exit 1 ;; esac
+	@case "$(ENABLE_RAW_PLUGIN)" in 0|1) ;; *) echo "Invalid ENABLE_RAW_PLUGIN"; exit 1 ;; esac
 	@case "$(ENABLE_FOE_CORE)" in 0|1) ;; *) echo "Invalid ENABLE_FOE_CORE"; exit 1 ;; esac
 	@case "$(ENABLE_FOE):$(ENABLE_FOE_CORE):$(FOE_STACK)" in 0:*|1:1:ssc|1:1:soes) ;; *) echo "Invalid ENABLE_FOE/ENABLE_FOE_CORE/FOE_STACK"; exit 1 ;; esac
 	@mkdir -p "$(UPGRADE_BUILD_DIR)"
@@ -257,7 +258,7 @@ test-transport-plugin:
 test-ldr-framework:
 	@TMP_LDR_DIR=$$(mktemp -d /tmp/ldr_fw_XXXXXX) && \
 	trap 'rm -rf "$$TMP_LDR_DIR"' EXIT INT TERM && \
-	$(CC) $(CFLAGS) -o "$$TMP_LDR_DIR/test_ldr_framework" src/ldr_crc32.c src/ecat_transfer.c src/ecat_transport_endpoint.c src/ecat_transport_plugin.c src/ecat_target_registry.c src/ecat_upgrade_session.c src/ecat_foe_efw.c src/ldr_format_plugin.c src/plugins/ldr_format_efw.c src/ldr_fw_pipeline.c src/ldr_loader.c tests/test_ldr_framework.c && \
+	$(CC) $(CFLAGS) -o "$$TMP_LDR_DIR/test_ldr_framework" src/ldr_crc32.c src/ecat_transfer.c src/ecat_transport_endpoint.c src/ecat_transport_plugin.c src/ecat_target_registry.c src/ecat_upgrade_session.c src/ecat_foe_efw.c src/ldr_format_plugin.c src/plugins/ldr_format_efw.c src/plugins/ldr_format_raw.c src/ldr_fw_pipeline.c src/ldr_loader.c tests/test_ldr_framework.c && \
 	"$$TMP_LDR_DIR/test_ldr_framework"
 
 test-ldr-trim-matrix:

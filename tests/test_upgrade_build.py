@@ -75,6 +75,11 @@ with tempfile.TemporaryDirectory(prefix='upgrade-build-') as tmp:
                                       str(work / mode / 'libecat_upgrade.a'), '-o', str(work / ('file-app-' + mode))],
                                 capture_output=True, text=True)
         assert (result.returncode == 0) == (mode in ('file', 'shared')), result.stderr
+    # Invalid ENABLE_RAW_PLUGIN must be rejected fail-closed.
+    bad_raw = subprocess.run(['make', 'build-upgrade', 'ENABLE_RAW_PLUGIN=2',
+                              'UPGRADE_BUILD_DIR=' + str(work / 'bad-raw')],
+                             cwd=ROOT, capture_output=True, text=True)
+    assert bad_raw.returncode != 0 and 'Invalid ENABLE_RAW_PLUGIN' in bad_raw.stdout, bad_raw.stdout + bad_raw.stderr
     # User output is never overwritten by a second invocation.
     original = (work / 'default/libecat_upgrade.a').read_bytes()
     again = subprocess.run(['make', 'build-upgrade', 'UPGRADE_BUILD_DIR=' + str(work / 'default')],

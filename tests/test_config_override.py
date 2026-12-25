@@ -104,6 +104,52 @@ with tempfile.TemporaryDirectory(prefix='ecat-config-') as tmp:
         ['-o', str(tmp_path / 'strip_match')],
         check=True)
 
+    # Verify ECAT_TARGET_REGISTRY_MAX_BLOCKS / MAX_ACL_RULES overrides inside
+    # ECAT_FOE_CONFIG_HEADER take effect across all public headers and ABI links.
+    reg_cfg = config.replace(
+        '/* 可选：如需调整单一目标注册表槽位数或 ACL 规则上限，可在工程配置头中统一定义：\n'
+        ' * #define ECAT_TARGET_REGISTRY_MAX_BLOCKS     16U\n'
+        ' * #define ECAT_TARGET_REGISTRY_MAX_ACL_RULES  32U\n'
+        ' */',
+        '#define ECAT_TARGET_REGISTRY_MAX_BLOCKS     24U\n'
+        '#define ECAT_TARGET_REGISTRY_MAX_ACL_RULES  48U'
+    )
+    assert 'ECAT_TARGET_REGISTRY_MAX_BLOCKS     24U' in reg_cfg
+    (tmp_path / 'ecat_foe_conf_reg.h').write_text(reg_cfg)
+    reg_cfg_flag = '-DECAT_FOE_CONFIG_HEADER="ecat_foe_conf_reg.h"'
+    for tu_name, header in (
+            ('check_reg_via_core.c', 'ecat_foe_core.h'),
+            ('check_reg_via_transfer.c', 'ecat_transfer.h'),
+            ('check_reg_direct.c', 'ecat_target_registry.h')):
+        extra_check = (
+            'typedef char chk_bmp[sizeof(((ecat_foe_core_t *)0)->target_incomplete_slots) == 3 ? 1 : -1];\n'
+            if header == 'ecat_foe_core.h' else ''
+        )
+        tu_path = tmp_path / tu_name
+        tu_path.write_text(
+            f'#include "{header}"\n'
+            'typedef char chk_blk[sizeof(((ecat_target_registry_t *)0)->targets) == 24U * sizeof(ecat_target_desc_t) ? 1 : -1];\n'
+            'typedef char chk_acl[sizeof(((ecat_target_registry_t *)0)->acl_rules) == 48U * sizeof(ecat_target_acl_rule_t) ? 1 : -1];\n'
+            + extra_check
+        )
+        subprocess.run([cc, '-std=c99', '-Wall', '-Wextra', '-Werror', '-pedantic',
+                        '-I' + str(root / 'include'), '-I' + str(tmp_path), reg_cfg_flag,
+                        '-c', str(tu_path), '-o', str(tmp_path / (tu_name + '.o'))], check=True)
+    for name, source_path, extra in [
+            ('reg_caller', caller, [reg_cfg_flag]),
+            ('reg_core', root / 'src/ecat_foe_core.c', [reg_cfg_flag]),
+            ('reg_efw', root / 'src/ecat_foe_efw.c', []),
+            ('reg_lib_match', root / 'src/ecat_target_registry.c', [reg_cfg_flag]),
+            ('reg_lib_default', root / 'src/ecat_target_registry.c', [])]:
+        subprocess.run(flags + extra + ['-c', str(source_path), '-o', str(tmp_path / (name + '.o'))], check=True)
+    subprocess.run([cc, *(str(tmp_path / (name + '.o')) for name in ('reg_caller', 'reg_core', 'reg_efw', 'reg_lib_match')),
+                    '-o', str(tmp_path / 'reg_cfg_match')], check=True)
+    reg_mismatch = subprocess.run(
+        [cc, *(str(tmp_path / (name + '.o')) for name in ('reg_caller', 'reg_core', 'reg_efw', 'reg_lib_default')),
+         '-o', str(tmp_path / 'reg_cfg_mismatch')], capture_output=True, text=True)
+    assert reg_mismatch.returncode != 0, 'mismatched registry config header must fail to link'
+    assert 'ecat_target_registry_abi_' in reg_mismatch.stderr, reg_mismatch.stderr
+
     # Verify both ABI headers support ARMCC 5 (__CC_ARM), IAR, and GCC/Clang without dropping checks.
     for hdr_name in ('ecat_target_registry.h', 'ecat_foe_core.h'):
         hdr_text = (root / 'include' / hdr_name).read_text(encoding='utf-8')

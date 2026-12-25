@@ -150,6 +150,7 @@ ldr_format_probe_result_t ldr_format_registry_probe_and_parse(
 {
     uint32_t idx;
     bool saw_need_more = false;
+    const ldr_format_plugin_entry_t *fallback_slot = NULL;
 
     if (out_header_size != NULL) {
         *out_header_size = 0U;
@@ -170,8 +171,16 @@ ldr_format_probe_result_t ldr_format_registry_probe_and_parse(
 
         pres = slot->ops->probe(buf, len, &hdr_size, slot->plugin_ctx);
         if (pres == LDR_FORMAT_MATCH) {
-            if ((hdr_size == 0U) && (slot->format_id != LDR_FORMAT_ID_RAW)) {
-                return LDR_FORMAT_INVALID;
+            if (hdr_size == 0U) {
+                if (slot->format_id != LDR_FORMAT_ID_RAW) {
+                    return LDR_FORMAT_INVALID;
+                }
+                /* 无头兜底插件 (RAW) 延迟至全部有头格式探测结束后再裁决，
+                 * 防止前序/其他有头格式因首包较短返回 NEED_MORE 时被提前误判为 RAW。 */
+                if (fallback_slot == NULL) {
+                    fallback_slot = slot;
+                }
+                continue;
             }
             if (out_header_size != NULL) {
                 *out_header_size = hdr_size;
@@ -195,5 +204,22 @@ ldr_format_probe_result_t ldr_format_registry_probe_and_parse(
         }
     }
 
-    return saw_need_more ? LDR_FORMAT_NEED_MORE : LDR_FORMAT_NO_MATCH;
+    if (saw_need_more) {
+        return LDR_FORMAT_NEED_MORE;
+    }
+
+    if (fallback_slot != NULL) {
+        if (out_header_size != NULL) {
+            *out_header_size = 0U;
+        }
+        (void)memset(out_meta, 0, sizeof(*out_meta));
+        if (fallback_slot->ops->parse_and_verify(buf, 0U, out_meta, fallback_slot->plugin_ctx) != 0) {
+            return LDR_FORMAT_INVALID;
+        }
+        out_meta->format_id = fallback_slot->format_id;
+        out_meta->header_size = 0U;
+        return LDR_FORMAT_MATCH;
+    }
+
+    return LDR_FORMAT_NO_MATCH;
 }

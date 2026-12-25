@@ -9,6 +9,8 @@ tools/efw_pack.py: EtherCAT .efw 固件容器打包与检查工具 (format v2)
 - 遵循规范 FoE 文件名编码 (<PROJECT>_<TARGET>_V<M.m.p.b>.efw，支持 MCU/FPGA/SII/EEPROM 与 T0005..TFFFF)
 """
 
+from __future__ import annotations
+
 import sys
 import os
 import argparse

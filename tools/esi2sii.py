@@ -15,6 +15,8 @@ tools/esi2sii.py: EtherCAT ESI XML -> SII EEPROM 二进制镜像与 C 头文件�
 - 支持 --compare-bin 按偏移对比生成镜像与实板/TwinCAT 读出的参考 SII BIN
 """
 
+from __future__ import annotations
+
 import argparse
 import os
 import re

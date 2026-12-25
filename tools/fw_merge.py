@@ -6,12 +6,12 @@ Supports multi-segment .bin/.hex inputs, 32-bit little-endian metadata words,
 overlap and flash-bounds validation, JSON config files, and safe overwrite.
 """
 
+from __future__ import annotations
+
 import argparse
 import json
 import os
 import struct
-import sys
-from pathlib import Path
 
 
 def parse_int(val) -> int:

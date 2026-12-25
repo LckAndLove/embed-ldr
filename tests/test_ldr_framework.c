@@ -9,6 +9,7 @@
 
 #include "ldr_loader.h"
 #include "ldr_format_efw.h"
+#include "ldr_format_raw.h"
 #include "ldr_fw_pipeline.h"
 #include "ldr_crc32.h"
 
@@ -1235,6 +1236,237 @@ static void test_async_firmware_pipeline(void)
     printf("[TEST 7] 非阻塞异步固件刷写状态机 (跨片刷写/回读/EXPORT/中途 abort/翻转/零 CRC 防绕过/异步验签与防回滚)... [PASS]\n");
 }
 
+/* -------------------------------------------------------------------------- */
+/*    TEST 8: EFW + RAW 共存首包 < 8B 不误判 RAW 与同步/异步同块超收防变砖     */
+/* -------------------------------------------------------------------------- */
+
+static void test_format_probe_efw_raw_no_premature_fallback(void)
+{
+    ldr_loader_t loader;
+    ldr_fw_pipeline_t pipe;
+    mock_flash_drv_t fw_drv;
+    ldr_transport_endpoint_t can_ep;
+    ldr_transport_plugin_desc_t ep_desc;
+    ldr_format_plugin_desc_t efw_desc;
+    ldr_format_plugin_desc_t raw_desc;
+    ldr_format_raw_ctx_t raw_ctx;
+    ldr_format_metadata_t meta;
+    uint16_t hdr_size = 0U;
+    uint8_t header_buf[256];
+    uint8_t residual_buf[32];
+    uint8_t payload[32];
+    uint8_t efw_img[ECAT_FOE_EFW_HEADER_MIN_LEN + sizeof(payload)];
+    uint8_t raw_sample[16];
+    uint32_t i;
+
+    for (i = 0U; i < sizeof(payload); ++i) {
+        payload[i] = (uint8_t)(0x60U + i);
+    }
+    for (i = 0U; i < sizeof(raw_sample); ++i) {
+        raw_sample[i] = (uint8_t)(0x90U + i);
+    }
+    uint32_t payload_crc = ldr_crc32_calc(payload, sizeof(payload));
+    build_valid_efw_header(efw_img, 1U, 0x01020000U, (uint32_t)sizeof(payload), payload_crc);
+    (void)memcpy(&efw_img[ECAT_FOE_EFW_HEADER_MIN_LEN], payload, sizeof(payload));
+
+    (void)memset(&raw_ctx, 0, sizeof(raw_ctx));
+    raw_ctx.target_id = 1U;
+    raw_ctx.fw_version = 0x01000000U;
+    raw_ctx.payload_size = (uint32_t)sizeof(raw_sample);
+    raw_ctx.payload_crc32 = ldr_crc32_calc(raw_sample, sizeof(raw_sample));
+    raw_ctx.has_payload_crc32 = true;
+
+    /* 8A: EFW 先注册、RAW 后注册，首包 < 8B 不得落入 RAW MATCH */
+    assert(ldr_loader_init(&loader) == 0);
+    assert(ldr_format_efw_make_plugin_desc(NULL, &efw_desc) == 0);
+    assert(ldr_format_raw_make_plugin_desc(&raw_ctx, &raw_desc) == 0);
+    assert(ldr_loader_register_format(&loader, &efw_desc) == 0);
+    assert(ldr_loader_register_format(&loader, &raw_desc) == 0);
+
+    assert(ldr_loader_probe_format(&loader, efw_img, 4U, &hdr_size, &meta) == LDR_FORMAT_NEED_MORE);
+    assert(ldr_loader_probe_format(&loader, efw_img, 8U, &hdr_size, &meta) == LDR_FORMAT_NEED_MORE);
+    assert(hdr_size == ECAT_FOE_EFW_HEADER_MIN_LEN);
+    assert(ldr_loader_probe_format(&loader, efw_img, ECAT_FOE_EFW_HEADER_MIN_LEN, &hdr_size, &meta) == LDR_FORMAT_MATCH);
+    assert(meta.format_id == LDR_FORMAT_ID_EFW);
+    assert(ldr_loader_probe_format(&loader, raw_sample, sizeof(raw_sample), &hdr_size, &meta) == LDR_FORMAT_MATCH);
+    assert(meta.format_id == LDR_FORMAT_ID_RAW);
+    assert(meta.header_size == 0U);
+
+    /* 8B: 端到端碎片化 EFW (首包仅 4B) 在 EFW + RAW 共存流水线上完整刷写成功 */
+    (void)memset(&fw_drv, 0, sizeof(fw_drv));
+    assert(ldr_fw_pipeline_init(&pipe, &loader, header_buf, sizeof(header_buf),
+                                residual_buf, sizeof(residual_buf)) == 0);
+    ldr_target_desc_t fw_target;
+    (void)memset(&fw_target, 0, sizeof(fw_target));
+    fw_target.target_id = 1U;
+    (void)strcpy(fw_target.name, "MCU_MIX");
+    fw_target.type = LDR_TARGET_TYPE_FIRMWARE;
+    fw_target.max_size = sizeof(fw_drv.storage);
+    fw_target.write_unit = 16U;
+    fw_target.permissions = LDR_PERM_RW;
+    fw_target.enabled = true;
+    fw_target.driver.io.init = drv_init;
+    fw_target.driver.io.invalidate = drv_invalidate;
+    fw_target.driver.io.erase_to = drv_erase_to;
+    fw_target.driver.io.write = drv_write;
+    fw_target.driver.io.read = drv_read;
+    fw_target.driver.io.finalize = drv_finalize;
+    fw_target.driver.io.abort = drv_abort;
+    fw_target.user_ctx = &fw_drv;
+    assert(ldr_loader_register_target(&loader, &fw_target) == 0);
+
+    assert(ldr_transport_endpoint_init(&can_ep, LDR_TRANSPORT_ID_CAN, "CAN_MIX",
+                                       ldr_loader_get_transfer(&loader), NULL) == 0);
+    assert(ldr_transport_endpoint_make_plugin_desc(&can_ep, LDR_TRANSPORT_CAP_BIDIRECTIONAL, &ep_desc) == 0);
+    assert(ldr_loader_register_transport(&loader, &ep_desc) == 0);
+
+    assert(ldr_transport_endpoint_begin_import(&can_ep, 1U, 0U, 0U) == LDR_RES_COMPLETE);
+    assert(ldr_transport_endpoint_write_chunk(&can_ep, &efw_img[0], 4U) == LDR_RES_COMPLETE);
+    assert(fw_drv.init_calls == 0U);
+    assert(ldr_transport_endpoint_write_chunk(&can_ep, &efw_img[4], 4U) == LDR_RES_COMPLETE);
+    assert(fw_drv.init_calls == 0U);
+    assert(ldr_transport_endpoint_write_chunk(&can_ep, &efw_img[8], sizeof(efw_img) - 8U) == LDR_RES_COMPLETE);
+    assert(ldr_transport_endpoint_finish_import(&can_ep) == LDR_RES_COMPLETE);
+    assert(ldr_fw_pipeline_get_last_metadata(&pipe)->format_id == LDR_FORMAT_ID_EFW);
+    assert(memcmp(fw_drv.storage, payload, sizeof(payload)) == 0);
+
+    /* 8C: RAW 先注册、EFW 后注册，同样不抢占 EFW 探测且非 EFW 回退到 RAW */
+    assert(ldr_loader_init(&loader) == 0);
+    assert(ldr_loader_register_format(&loader, &raw_desc) == 0);
+    assert(ldr_loader_register_format(&loader, &efw_desc) == 0);
+    assert(ldr_loader_probe_format(&loader, efw_img, 4U, &hdr_size, &meta) == LDR_FORMAT_NEED_MORE);
+    assert(ldr_loader_probe_format(&loader, efw_img, ECAT_FOE_EFW_HEADER_MIN_LEN, &hdr_size, &meta) == LDR_FORMAT_MATCH);
+    assert(meta.format_id == LDR_FORMAT_ID_EFW);
+    assert(ldr_loader_probe_format(&loader, raw_sample, sizeof(raw_sample), &hdr_size, &meta) == LDR_FORMAT_MATCH);
+    assert(meta.format_id == LDR_FORMAT_ID_RAW);
+
+    printf("[TEST 8] EFW + RAW 共存首包 < 8B 探测防误判 (正反注册顺序 + 4B 分片端到端)... [PASS]\n");
+}
+
+static void test_pipeline_single_chunk_over_receive_before_invalidate(void)
+{
+    ldr_loader_t loader;
+    ldr_fw_pipeline_t pipe;
+    mock_flash_drv_t sync_drv;
+    mock_async_flash_drv_t async_drv;
+    mock_sig_ctx_t sig_ctx;
+    ldr_transport_endpoint_t ep;
+    ldr_transport_plugin_desc_t ep_desc;
+    ldr_format_plugin_desc_t efw_desc;
+    ldr_fw_security_cfg_t sec;
+    uint8_t header_buf[256];
+    uint8_t residual_buf[32];
+    uint8_t staging_buf[256];
+    uint8_t payload[32];
+    uint8_t oversized_img[ECAT_FOE_EFW_HEADER_MIN_LEN + sizeof(payload) + 4U];
+    uint32_t i;
+
+    for (i = 0U; i < sizeof(payload); ++i) {
+        payload[i] = (uint8_t)(0x22U + i);
+    }
+    uint32_t payload_crc = ldr_crc32_calc(payload, sizeof(payload));
+    (void)memset(oversized_img, 0xEE, sizeof(oversized_img));
+    build_signed_efw_header(oversized_img, 1U, 0x02010000U, 0x01000000U,
+                            (uint32_t)sizeof(payload), payload_crc, payload_crc);
+    (void)memcpy(&oversized_img[ECAT_FOE_EFW_HEADER_MIN_LEN], payload, sizeof(payload));
+
+    /* 9A: 同步路径同块携带完整头 + 超收负载 -> 必须在 init()/invalidate() 前拒绝 */
+    (void)memset(&sync_drv, 0, sizeof(sync_drv));
+    (void)memset(sync_drv.storage, 0xA5, sizeof(sync_drv.storage));
+    (void)memset(&sig_ctx, 0, sizeof(sig_ctx));
+    assert(ldr_loader_init(&loader) == 0);
+    assert(ldr_format_efw_make_plugin_desc(NULL, &efw_desc) == 0);
+    assert(ldr_loader_register_format(&loader, &efw_desc) == 0);
+    assert(ldr_fw_pipeline_init(&pipe, &loader, header_buf, sizeof(header_buf),
+                                residual_buf, sizeof(residual_buf)) == 0);
+    (void)memset(&sec, 0, sizeof(sec));
+    sec.require_signature = true;
+    sec.verifier.begin = mock_sig_begin;
+    sec.verifier.update = mock_sig_update;
+    sec.verifier.finish = mock_sig_finish;
+    sec.verifier.abort = mock_sig_abort;
+    sec.verifier.user_ctx = &sig_ctx;
+    assert(ldr_fw_pipeline_set_security(&pipe, &sec) == 0);
+
+    ldr_target_desc_t sync_target;
+    (void)memset(&sync_target, 0, sizeof(sync_target));
+    sync_target.target_id = 1U;
+    (void)strcpy(sync_target.name, "SYNC_OVF");
+    sync_target.type = LDR_TARGET_TYPE_FIRMWARE;
+    sync_target.max_size = sizeof(sync_drv.storage);
+    sync_target.write_unit = 16U;
+    sync_target.permissions = LDR_PERM_RW;
+    sync_target.enabled = true;
+    sync_target.driver.io.init = drv_init;
+    sync_target.driver.io.invalidate = drv_invalidate;
+    sync_target.driver.io.erase_to = drv_erase_to;
+    sync_target.driver.io.write = drv_write;
+    sync_target.driver.io.read = drv_read;
+    sync_target.driver.io.finalize = drv_finalize;
+    sync_target.driver.io.abort = drv_abort;
+    sync_target.user_ctx = &sync_drv;
+    assert(ldr_loader_register_target(&loader, &sync_target) == 0);
+
+    assert(ldr_transport_endpoint_init(&ep, LDR_TRANSPORT_ID_CAN, "CAN_OVF",
+                                       ldr_loader_get_transfer(&loader), NULL) == 0);
+    assert(ldr_transport_endpoint_make_plugin_desc(&ep, LDR_TRANSPORT_CAP_BIDIRECTIONAL, &ep_desc) == 0);
+    assert(ldr_loader_register_transport(&loader, &ep_desc) == 0);
+
+    assert(ldr_transport_endpoint_begin_import(&ep, 1U, 0U, 0U) == LDR_RES_COMPLETE);
+    assert(ldr_transport_endpoint_write_chunk(&ep, oversized_img, sizeof(oversized_img)) == LDR_RES_FAILED);
+    assert(ldr_fw_pipeline_get_last_error(&pipe) == LDR_FW_PIPE_ERR_OVER_RECEIVE);
+    assert(sync_drv.init_calls == 0U);
+    assert(sync_drv.invalidate_calls == 0U);
+    assert(sync_drv.abort_calls == 0U);
+    assert(sig_ctx.begin_calls == 1U);
+    assert(sig_ctx.abort_calls == 1U);
+    assert(sync_drv.storage[0] == 0xA5U);
+
+    /* 9B: 异步路径同块携带完整头 + 超收负载 -> 必须在异步 INIT/INVALIDATE 前拒绝 */
+    (void)memset(&async_drv, 0, sizeof(async_drv));
+    (void)memset(async_drv.storage, 0x5A, sizeof(async_drv.storage));
+    async_drv.pending_ticks = 2U;
+    (void)memset(&sig_ctx, 0, sizeof(sig_ctx));
+    assert(ldr_loader_init(&loader) == 0);
+    assert(ldr_loader_set_staging_buffer(&loader, staging_buf, sizeof(staging_buf)) == 0);
+    assert(ldr_loader_register_format(&loader, &efw_desc) == 0);
+    assert(ldr_fw_pipeline_init(&pipe, &loader, header_buf, sizeof(header_buf),
+                                residual_buf, sizeof(residual_buf)) == 0);
+    assert(ldr_fw_pipeline_set_security(&pipe, &sec) == 0);
+
+    ldr_target_desc_t async_target;
+    (void)memset(&async_target, 0, sizeof(async_target));
+    async_target.target_id = 1U;
+    (void)strcpy(async_target.name, "ASYNC_OVF");
+    async_target.type = LDR_TARGET_TYPE_FIRMWARE;
+    async_target.max_size = sizeof(async_drv.storage);
+    async_target.write_unit = 16U;
+    async_target.permissions = LDR_PERM_RW;
+    async_target.enabled = true;
+    async_target.asynchronous = true;
+    async_target.driver.async_ops = &s_mock_async_ops;
+    async_target.user_ctx = &async_drv;
+    assert(ldr_loader_register_target(&loader, &async_target) == 0);
+
+    assert(ldr_transport_endpoint_init(&ep, LDR_TRANSPORT_ID_UART, "UART_OVF",
+                                       ldr_loader_get_transfer(&loader), NULL) == 0);
+    assert(ldr_transport_endpoint_make_plugin_desc(
+               &ep, LDR_TRANSPORT_CAP_BIDIRECTIONAL | LDR_TRANSPORT_CAP_ASYNC, &ep_desc) == 0);
+    assert(ldr_loader_register_transport(&loader, &ep_desc) == 0);
+
+    assert(ldr_transport_endpoint_begin_import(&ep, 1U, 0U, 0U) == LDR_RES_COMPLETE);
+    assert(ldr_transport_endpoint_write_chunk(&ep, oversized_img, sizeof(oversized_img)) == LDR_RES_FAILED);
+    assert(ldr_fw_pipeline_get_last_error(&pipe) == LDR_FW_PIPE_ERR_OVER_RECEIVE);
+    assert(async_drv.init_calls == 0U);
+    assert(async_drv.invalidate_calls == 0U);
+    assert(async_drv.abort_calls == 0U);
+    assert(sig_ctx.begin_calls == 1U);
+    assert(sig_ctx.abort_calls == 1U);
+    assert(async_drv.storage[0] == 0x5AU);
+
+    printf("[TEST 9] 同步/异步同块头部+超收在 init()/invalidate() 前防变砖拦截... [PASS]\n");
+}
+
 int main(void)
 {
     printf("=== 运行统一中性 ldr_ Loader 框架单元测试 ===\n");
@@ -1243,6 +1475,8 @@ int main(void)
     test_format_driven_firmware_pipeline_multiformat_and_security();
     test_pipeline_signature_and_anti_rollback();
     test_async_firmware_pipeline();
+    test_format_probe_efw_raw_no_premature_fallback();
+    test_pipeline_single_chunk_over_receive_before_invalidate();
     printf(">>> 统一中性 ldr_ Loader 框架单元测试全部通过！<<<\n");
     return 0;
 }
