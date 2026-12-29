@@ -163,11 +163,16 @@ impl PackagerApp {
             ui.add_space(10.0);
             ui.separator();
             ui.add_space(8.0);
+            let head_color = if res.compare_passed == Some(false) {
+                theme::ERR_TEXT
+            } else {
+                theme::OK_TEXT
+            };
             ui.label(
                 RichText::new(format!("{} · {} B", res.device_name, res.sii_size))
                     .size(13.5)
                     .strong()
-                    .color(theme::OK_TEXT),
+                    .color(head_color),
             );
             if let Some(summary) = &res.compare_summary {
                 let (bg, bd, fg) = if res.compare_passed == Some(true) {
@@ -177,6 +182,32 @@ impl PackagerApp {
                 };
                 ui.add_space(6.0);
                 theme::banner(ui, summary, bg, bd, fg);
+            }
+            if !res.compare_diffs.is_empty() && res.compare_passed != Some(true) {
+                ui.add_space(6.0);
+                theme::subtle_frame().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    egui::ScrollArea::vertical()
+                        .id_salt("esi_compare_diffs")
+                        .max_height(110.0)
+                        .show(ui, |ui| {
+                            for line in &res.compare_diffs {
+                                ui.label(
+                                    RichText::new(line)
+                                        .monospace()
+                                        .size(11.5)
+                                        .color(theme::ERR_TEXT),
+                                );
+                            }
+                            if res.compare_diffs.len() >= 64 {
+                                ui.label(
+                                    RichText::new("…（仅展示前 64 处字节偏移差异）")
+                                        .size(11.5)
+                                        .color(theme::INK_MUTED),
+                                );
+                            }
+                        });
+                });
             }
             if let Some(bin_path) = res.bin_out_path.clone() {
                 ui.add_space(8.0);
@@ -207,15 +238,31 @@ impl PackagerApp {
         let eeprom_size = if self.esi_eeprom_size.trim().is_empty() {
             None
         } else {
-            match self.esi_eeprom_size.trim().parse::<u32>() {
+            match embed_ldr_packager_lib::core::efw::parse_u32_flexible(
+                &self.esi_eeprom_size,
+                "EEPROM 容量",
+            ) {
                 Ok(v) => Some(v),
-                Err(_) => {
-                    self.notify(NoticeKind::Err, "EEPROM 容量必须是正整数");
+                Err(e) => {
+                    self.notify(NoticeKind::Err, e);
                     return;
                 }
             }
         };
-        let serial = self.esi_serial.trim().parse::<u32>().unwrap_or(0);
+        let serial = if self.esi_serial.trim().is_empty() {
+            0
+        } else {
+            match embed_ldr_packager_lib::core::efw::parse_u32_flexible(
+                &self.esi_serial,
+                "序列号",
+            ) {
+                Ok(v) => v,
+                Err(e) => {
+                    self.notify(NoticeKind::Err, e);
+                    return;
+                }
+            }
+        };
         let req = EsiConvertRequest {
             esi_path,
             device_selector: selector,

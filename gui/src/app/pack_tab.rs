@@ -9,36 +9,10 @@ use super::theme;
 use super::{NoticeKind, PackagerApp};
 
 fn bump_version_string(raw: &str) -> String {
-    let trimmed = raw.trim().trim_start_matches(['V', 'v']);
-    let parts: Vec<&str> = trimmed.split('.').collect();
-    if parts.len() == 4 {
-        if let (Ok(mut a), Ok(mut b), Ok(mut c), Ok(mut d)) = (
-            parts[0].parse::<u32>(),
-            parts[1].parse::<u32>(),
-            parts[2].parse::<u32>(),
-            parts[3].parse::<u32>(),
-        ) {
-            if a <= 255 && b <= 255 && c <= 255 && d <= 255 {
-                if d < 255 {
-                    d += 1;
-                } else if c < 255 {
-                    d = 0;
-                    c += 1;
-                } else if b < 255 {
-                    d = 0;
-                    c = 0;
-                    b += 1;
-                } else if a < 255 {
-                    d = 0;
-                    c = 0;
-                    b = 0;
-                    a += 1;
-                }
-                return format!("{}.{}.{}.{}", a, b, c, d);
-            }
-        }
+    match efw::parse_version_str(raw) {
+        Ok(ver) => efw::format_version_u32(ver.saturating_add(1)),
+        Err(_) => raw.to_string(),
     }
-    raw.to_string()
 }
 
 impl PackagerApp {
@@ -143,6 +117,7 @@ impl PackagerApp {
                     } else if apply_nearby {
                         if let Some(nearby) = self.nearby_config.take() {
                             self.cfg = nearby.config;
+                            self.sii_confirmed = false;
                             self.notify(NoticeKind::Ok, "已载入同目录 ecat-efw.json");
                             changed = true;
                         }
@@ -388,6 +363,24 @@ impl PackagerApp {
                 if label.is_empty() {
                     self.notify(NoticeKind::Warn, "请先填写模板名称");
                 } else {
+                    let max_size_bytes = if self.max_size_bytes.trim().is_empty() {
+                        None
+                    } else {
+                        match embed_ldr_packager_lib::core::merge::parse_u64_flexible(
+                            &self.max_size_bytes,
+                            "容量上限",
+                        ) {
+                            Ok(v) if v > 0 => Some(v),
+                            Ok(_) => {
+                                self.notify(NoticeKind::Err, "容量上限必须大于 0");
+                                return;
+                            }
+                            Err(e) => {
+                                self.notify(NoticeKind::Err, e);
+                                return;
+                            }
+                        }
+                    };
                     let profile = SavedProfile {
                         id: String::new(),
                         label,
@@ -396,7 +389,7 @@ impl PackagerApp {
                         } else {
                             "ssc".to_string()
                         },
-                        max_size_bytes: self.max_size_bytes.trim().parse::<u64>().ok(),
+                        max_size_bytes,
                         trusted_public_key_path: None,
                         config: self.cfg.clone(),
                     };

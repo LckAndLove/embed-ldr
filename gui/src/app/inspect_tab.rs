@@ -186,7 +186,7 @@ impl PackagerApp {
                 ui.add_space(10.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new("SHA-256：").color(theme::INK_MUTED).size(12.5));
-                    let display_sha = if ui.available_width() >= 480.0 || res.file_sha256.len() <= 20
+                    let display_sha = if ui.available_width() >= 560.0 || res.file_sha256.len() <= 20
                     {
                         res.file_sha256.clone()
                     } else {

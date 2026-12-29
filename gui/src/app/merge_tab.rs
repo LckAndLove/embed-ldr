@@ -197,25 +197,69 @@ impl PackagerApp {
                     egui::StrokeKind::Inside,
                 );
 
+                let flash_bounds = analysis
+                    .flash_base
+                    .zip(analysis.flash_size)
+                    .and_then(|(b, s)| b.checked_add(s).map(|e| (b, e)));
+
                 for (idx, reg) in analysis.regions.iter().enumerate() {
-                    let x0 = ((reg.start_addr.saturating_sub(lo)) as f32 / span).clamp(0.0, 1.0);
-                    let x1 = ((reg.end_addr.saturating_sub(lo)) as f32 / span).clamp(0.0, 1.0);
-                    let px0 = bar_rect.left() + x0 * bar_rect.width();
-                    let px1 = (bar_rect.left() + x1 * bar_rect.width()).max(px0 + 4.0);
+                    let is_overlapping = analysis.regions.iter().enumerate().any(|(j, other)| {
+                        j != idx
+                            && other.start_addr < reg.end_addr
+                            && reg.start_addr < other.end_addr
+                    });
+                    let is_oob = flash_bounds
+                        .map(|(fb, fe)| reg.start_addr < fb || reg.end_addr > fe)
+                        .unwrap_or(false);
+
+                    let (px0, px1) = if reg.end_addr <= lo {
+                        (bar_rect.left(), (bar_rect.left() + 6.0).min(bar_rect.right()))
+                    } else if reg.start_addr >= hi {
+                        ((bar_rect.right() - 6.0).max(bar_rect.left()), bar_rect.right())
+                    } else {
+                        let x0 = ((reg.start_addr.saturating_sub(lo)) as f32 / span).clamp(0.0, 1.0);
+                        let x1 = ((reg.end_addr.saturating_sub(lo)) as f32 / span).clamp(0.0, 1.0);
+                        let left = (bar_rect.left() + x0 * bar_rect.width())
+                            .min(bar_rect.right() - 4.0)
+                            .max(bar_rect.left());
+                        let right = (bar_rect.left() + x1 * bar_rect.width())
+                            .max(left + 4.0)
+                            .min(bar_rect.right());
+                        (left, right)
+                    };
+
                     let r = egui::Rect::from_min_max(
                         egui::pos2(px0, bar_rect.top() + 3.0),
-                        egui::pos2(px1.min(bar_rect.right()), bar_rect.bottom() - 3.0),
+                        egui::pos2(px1, bar_rect.bottom() - 3.0),
                     );
-                    let fill = if !analysis.overlaps.is_empty() && analysis.overlaps.iter().any(|o| o.region_a == reg.label || o.region_b == reg.label) {
+                    let fill = if is_overlapping || is_oob {
                         theme::ERR_TEXT
                     } else {
                         SEG_COLORS[idx % SEG_COLORS.len()]
                     };
                     ui.painter().rect_filled(r, CornerRadius::same(3), fill);
-                    let tip = format!(
-                        "{}\n0x{:08X} .. 0x{:08X} ({} B)",
-                        reg.label, reg.start_addr, reg.end_addr, reg.size
-                    );
+                    let mut flags = Vec::new();
+                    if is_overlapping {
+                        flags.push("重叠");
+                    }
+                    if is_oob {
+                        flags.push("越界");
+                    }
+                    let tip = if flags.is_empty() {
+                        format!(
+                            "{}\n0x{:08X} .. 0x{:08X} ({} B)",
+                            reg.label, reg.start_addr, reg.end_addr, reg.size
+                        )
+                    } else {
+                        format!(
+                            "{} [{}]\n0x{:08X} .. 0x{:08X} ({} B)",
+                            reg.label,
+                            flags.join("/"),
+                            reg.start_addr,
+                            reg.end_addr,
+                            reg.size
+                        )
+                    };
                     let resp = ui.interact(r, ui.scope_id().with(("reg", idx)), egui::Sense::hover());
                     resp.on_hover_text(tip);
                 }

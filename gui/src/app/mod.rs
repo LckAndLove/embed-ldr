@@ -70,7 +70,6 @@ pub struct PackagerApp {
 
     // Merge section
     pub merge_cfg: MergeConfig,
-    pub merge_overwrite: bool,
     pub merge_show_advanced: bool,
     pub merge_next_id: u64,
     pub merge_analysis: Option<MergeAnalysis>,
@@ -159,7 +158,6 @@ impl PackagerApp {
                 hex_out: None,
                 bin_out: None,
             },
-            merge_overwrite: false,
             merge_show_advanced: false,
             merge_next_id: 1,
             merge_analysis: None,
@@ -267,7 +265,16 @@ impl PackagerApp {
                         self.import_efw_json_path(&path_str);
                     }
                 }
-                _ => {}
+                _ => {
+                    if ext.is_empty() {
+                        self.notify(NoticeKind::Warn, "不支持识别无扩展名文件");
+                    } else {
+                        self.notify(
+                            NoticeKind::Warn,
+                            format!("不支持自动识别的文件类型：.{}", ext),
+                        );
+                    }
+                }
             }
         }
     }
@@ -285,6 +292,7 @@ impl PackagerApp {
             Ok(cfg) => {
                 self.cfg = cfg;
                 self.nearby_config = None;
+                self.sii_confirmed = false;
                 self.notify(NoticeKind::Ok, format!("已导入配置：{}", path));
                 self.refresh_preview();
             }
@@ -305,12 +313,16 @@ impl PackagerApp {
     }
 
     pub fn refresh_preview(&mut self) {
-        let max_bytes = self
-            .max_size_bytes
-            .trim()
-            .parse::<u64>()
+        let max_bytes = if self.max_size_bytes.trim().is_empty() {
+            None
+        } else {
+            embed_ldr_packager_lib::core::merge::parse_u64_flexible(
+                &self.max_size_bytes,
+                "容量上限",
+            )
             .ok()
-            .filter(|&v| v > 0);
+            .filter(|&v| v > 0)
+        };
         let default_out_dir = self.out_dir_override.clone().or_else(|| {
             self.bin_path.as_ref().and_then(|p| {
                 PathBuf::from(p)
@@ -370,7 +382,7 @@ impl PackagerApp {
         }
         let req = embed_ldr_packager_lib::types::MergeRequest {
             config: self.merge_cfg.clone(),
-            overwrite: self.merge_overwrite,
+            overwrite: true,
         };
         match embed_ldr_packager_lib::core::merge::analyze_merge(&req) {
             Ok(analysis) => self.merge_analysis = Some(analysis),
@@ -413,12 +425,6 @@ impl PackagerApp {
         if let Some(err) = self.preview.errors.first() {
             return Some((NoticeKind::Err, err.clone()));
         }
-        if self.preview.target_id == Some(3) && !self.sii_confirmed {
-            return Some((
-                NoticeKind::Warn,
-                "当前目标为 SII（EEPROM）：请在高级设置中确认匹配后生成".to_string(),
-            ));
-        }
         if let Some(a) = &self.merge_analysis {
             if let Some(ov) = a.overlaps.first() {
                 return Some((NoticeKind::Err, ov.message.clone()));
@@ -429,6 +435,26 @@ impl PackagerApp {
             if let Some(err) = a.errors.first() {
                 return Some((NoticeKind::Err, err.clone()));
             }
+        }
+        if !self.max_size_bytes.trim().is_empty() {
+            match embed_ldr_packager_lib::core::merge::parse_u64_flexible(
+                &self.max_size_bytes,
+                "容量上限",
+            ) {
+                Ok(0) => {
+                    return Some((NoticeKind::Warn, "容量上限须为大于 0 的整数".to_string()));
+                }
+                Err(e) => {
+                    return Some((NoticeKind::Warn, e));
+                }
+                Ok(_) => {}
+            }
+        }
+        if self.preview.target_id == Some(3) && !self.sii_confirmed {
+            return Some((
+                NoticeKind::Warn,
+                "当前目标为 SII（EEPROM）：请在高级设置中确认匹配后生成".to_string(),
+            ));
         }
         if let Some(warn) = self.preview.warnings.first() {
             return Some((NoticeKind::Warn, warn.clone()));

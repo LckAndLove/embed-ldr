@@ -69,19 +69,26 @@ pub fn save_profile_in(
         profile.stack_hint = "other".to_string();
     }
 
-    if profile.id.trim().is_empty() {
-        let millis = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_millis())
-            .unwrap_or(0);
-        profile.id = format!("profile-{}", millis);
-    }
-
     let mut profiles = if profiles_file_path(config_dir).exists() {
         list_profiles_in(config_dir)?
     } else {
         vec![default_starter_profile()]
     };
+
+    if profile.id.trim().is_empty() {
+        let millis = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let base_id = format!("profile-{}", millis);
+        let mut candidate = base_id.clone();
+        let mut suffix = 1u32;
+        while profiles.iter().any(|p| p.id == candidate) {
+            candidate = format!("{}-{}", base_id, suffix);
+            suffix += 1;
+        }
+        profile.id = candidate;
+    }
 
     if let Some(existing) = profiles.iter_mut().find(|p| p.id == profile.id) {
         *existing = profile.clone();

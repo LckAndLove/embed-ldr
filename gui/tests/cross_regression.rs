@@ -736,7 +736,7 @@ fn test_profiles_crud_and_no_private_key_persistence() {
     assert_eq!(list1.len(), 1);
     let starter_id = list1[0].id.clone();
 
-    // Add a new profile
+    // Add two profiles back-to-back (even within same millisecond -> distinct IDs)
     let created = profiles::save_profile_in(
         dir,
         SavedProfile {
@@ -761,20 +761,27 @@ fn test_profiles_crud_and_no_private_key_persistence() {
     .unwrap();
     assert!(!created.id.is_empty());
 
+    let mut second_req = created.clone();
+    second_req.id.clear();
+    second_req.label = "产线伺服 V2 备份".to_string();
+    let created2 = profiles::save_profile_in(dir, second_req).unwrap();
+    assert_ne!(created.id, created2.id);
+
     let list2 = profiles::list_profiles_in(dir).unwrap();
-    assert_eq!(list2.len(), 2);
+    assert_eq!(list2.len(), 3);
 
     // Update existing profile
     let mut updated_req = created.clone();
     updated_req.label = "产线伺服 V2.1".to_string();
     profiles::save_profile_in(dir, updated_req).unwrap();
     let list3 = profiles::list_profiles_in(dir).unwrap();
-    assert_eq!(list3.len(), 2);
+    assert_eq!(list3.len(), 3);
     assert_eq!(list3[1].label, "产线伺服 V2.1");
 
-    // Delete both profiles cleanly (must stay empty without resurrecting starter)
+    // Delete all profiles cleanly (must stay empty without resurrecting starter)
     profiles::delete_profile_in(dir, &starter_id).unwrap();
     profiles::delete_profile_in(dir, &created.id).unwrap();
+    profiles::delete_profile_in(dir, &created2.id).unwrap();
     let list4 = profiles::list_profiles_in(dir).unwrap();
     assert!(list4.is_empty());
 
